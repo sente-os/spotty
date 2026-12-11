@@ -35,17 +35,21 @@ let is_program path =
   && ((not (Haiku.App_file.is_background path)) || in_deskbar_menu ())
 
 (* The user's own files, as Spotlight offers them: not ~/config, whose
-   settings, caches and packages' files would crowd them out, nor what the
-   user leaves out, as Spotlight's privacy list: a folder and all in it. *)
+   settings, caches and packages' files would crowd them out, nor what is
+   hidden, or in a hidden folder, nor what the user leaves out, as
+   Spotlight's privacy list: a folder and all in it. *)
 let home = "/boot/home"
 
 let is_users_file ~excluded path =
   let within folder =
     String.equal path folder || String.starts_with ~prefix:(folder ^ "/") path
   in
+  let hidden () =
+    List.exists (String.starts_with ~prefix:".") (String.split_on_char '/' path)
+  in
   String.starts_with ~prefix:(home ^ "/") path
   && (not (String.starts_with ~prefix:(home ^ "/config/") path))
-  && (not (String.starts_with ~prefix:"." (Filename.basename path)))
+  && (not (hidden ()))
   && not (List.exists within excluded)
 
 let in_home folder =
@@ -61,35 +65,115 @@ let settings_file =
     (Filename.concat (Haiku.Folder.find Settings) "Spotty")
     "settings"
 
-let read_excluded () =
-  match Haiku.Message.read settings_file with
-  | Ok message ->
-      List.filter_map
-        (fun (value : Haiku.Message.value) ->
-          match value with
-          | String folder -> Some folder
-          | Int32 _ | Int64 _ | Bool _ | Float _ | Rect _ | Message _ -> None)
-        (Haiku.Message.find "excluded" message)
-  | Error _ -> []
+(* What it searches for, each turned off on its own. *)
+type kind = Programs | Games | Folders | Documents
 
-let write_excluded folders =
+let kinds = [ Programs; Games; Folders; Documents ]
+
+let kind_name = function
+  | Programs -> "Programs"
+  | Games -> "Games"
+  | Folders -> "Folders"
+  | Documents -> "Documents"
+
+(* The system's icons, and for games, for which it has none, a file of the
+   package's that wears the icon of Games. *)
+let kind_icon : kind -> Icon.source = function
+  | Programs -> Type "application/x-vnd.be-elfexecutable"
+  | Games -> File "/boot/system/data/Spotty/Games"
+  | Folders -> Type "application/x-vnd.be-directory"
+  | Documents -> Type "text/plain"
+
+type settings = {
+  kinds : kind list;  (** what it searches for *)
+  excluded : string list;  (** folders whose files it leaves out *)
+  remembers : bool;  (** whether it shows what it opened lately *)
+  recent : string list;  (** what that is, newest first *)
+}
+
+let read_settings () =
+  let message =
+    match Haiku.Message.read settings_file with
+    | Ok message -> message
+    | Error _ -> []
+  in
+  let texts name =
+    List.filter_map
+      (fun (value : Haiku.Message.value) ->
+        match value with
+        | String text -> Some text
+        | Int32 _ | Int64 _ | Bool _ | Float _ | Rect _ | Message _ -> None)
+      (Haiku.Message.find name message)
+  in
+  let is_on name =
+    match Haiku.Message.find name message with [ Bool on ] -> on | _ -> true
+  in
+  {
+    kinds = List.filter (fun kind -> is_on (kind_name kind)) kinds;
+    excluded = texts "excluded";
+    remembers = is_on "remembers";
+    recent = texts "recent";
+  }
+
+let searches kind settings =
+  List.exists
+    (fun k -> String.equal (kind_name k) (kind_name kind))
+    settings.kinds
+
+let write_settings ({ excluded; remembers; recent; kinds = _ } as settings) =
   (match Sys.mkdir (Filename.dirname settings_file) 0o755 with
   | () -> ()
   | exception Sys_error _ -> ());
+  let texts name = List.map (fun text -> (name, Haiku.Message.String text)) in
+  let on kind = (kind_name kind, Haiku.Message.Bool (searches kind settings)) in
   match
     Haiku.Message.write settings_file
-      (List.map
-         (fun folder -> ("excluded", Haiku.Message.String folder))
-         folders)
+      (List.concat
+         [
+           [ ("remembers", Haiku.Message.Bool remembers) ];
+           List.map on kinds;
+           texts "excluded" excluded;
+           texts "recent" recent;
+         ])
   with
   | Ok () -> ()
   | Error e ->
       prerr_endline
         ("Spotty could not keep its settings: " ^ Haiku.error_to_string e)
 
-(* Its settings, a window of its own as the palette has no menu: the
-   folders whose files it leaves out, added with the folder panel. *)
-let settings_window ~excluded ~set_excluded ~close =
+(* Its settings, a window of its own as the palette has no menu: whether it
+   shows what it opened lately, what it searches for, and the folders whose files it leaves out,
+   added with the folder panel. *)
+let settings_window ~settings ~change ~close =
+  let excluded = R.Derived (fun () -> (R.get settings).excluded) in
+  let set_excluded excluded = change { (R.get settings) with excluded } in
+  (* Turned off, it forgets what it remembered. *)
+  let set_remembers remembers =
+    change { (R.get settings) with remembers; recent = [] }
+  in
+  let set_searched kind on =
+    let now = R.get settings in
+    change
+      {
+        now with
+        kinds =
+          List.filter
+            (fun k ->
+              if String.equal (kind_name k) (kind_name kind) then on
+              else searches k now)
+            kinds;
+      }
+  in
+  let searched kind =
+    <Row spacing=Small>
+      <Icon size=32. source=(kind_icon kind) />
+      <Checkbox
+        checked=(searches kind (R.get settings)) on_toggle=(set_searched kind)>
+        (kind_name kind)
+      </Checkbox>
+      <Glue />
+    </Row>
+  in
   let selected, select = R.create_signal None in
   let lines () =
     List.map
@@ -99,7 +183,7 @@ let settings_window ~excluded ~set_excluded ~close =
       (R.get excluded)
   in
   let add () =
-    match Dialog.choose_folder ~title:"Leave out a folder" () with
+    match Dialog.choose_folder ~title:"Exclude a folder" () with
     | Some folder when not (List.exists (String.equal folder) (R.get excluded))
       ->
         set_excluded (R.get excluded @ [ folder ])
@@ -119,22 +203,34 @@ let settings_window ~excluded ~set_excluded ~close =
     resizable=false
     shortcuts=[ (Window.Escape, close) ]
     on_close=close>
-    <Paragraph>"Spotty finds no files in these folders:"</Paragraph>
-    <Scroll document=false>
-      <Sidebar
-        lines=(lines ())
-        selected=(fun folder ->
-                   Option.equal String.equal (Some folder) (R.get selected))
-        on_select=(fun folder -> R.set select (Some folder))
-      />
-    </Scroll>
-    <Row>
-      <Glue />
-      <Button enabled=(Option.is_some (R.get selected)) on_click=remove>
-        "Remove"
-      </Button>
-      <Button on_click=add>"Add…"</Button>
-    </Row>
+    <Checkbox checked=(R.get settings).remembers on_toggle=set_remembers>
+      "Show recently opened items"
+    </Checkbox>
+    <Column spacing=Small>
+      <Label>"Search for:"</Label>
+      <Row>
+        <Column spacing=Small>(searched Programs) (searched Games)</Column>
+        <Column spacing=Small>(searched Folders) (searched Documents)</Column>
+      </Row>
+    </Column>
+    <Column spacing=Small>
+      <Label>"Excluded folders:"</Label>
+      <Frame height=(Exactly 8.)>
+        <List_view
+          lines=(lines ())
+          selected=(fun folder ->
+                     Option.equal String.equal (Some folder) (R.get selected))
+          on_select=(fun folder -> R.set select (Some folder))
+        />
+      </Frame>
+      <Row>
+        <Button on_click=add>"Add…"</Button>
+        <Button enabled=(Option.is_some (R.get selected)) on_click=remove>
+          "Remove"
+        </Button>
+        <Glue />
+      </Row>
+    </Column>
   </Window>
 
 (* A palette gives keys to nine rows; a group gives no more than four of
@@ -162,7 +258,7 @@ let name_of = function
 
 (* Spotlight's groups, in its order. *)
 let group = function
-  | Program _ -> "Applications"
+  | Program _ -> "Programs"
   | Game _ -> "Games"
   | Folder _ -> "Folders"
   | File _ -> "Documents"
@@ -200,6 +296,12 @@ let path_of = function
 let is_folder path =
   match Sys.is_directory path with is -> is | exception Sys_error _ -> false
 
+let kind_of path =
+  if is_program path then Program path
+  else if not (String.equal (text path "Game:Title") "") then Game path
+  else if is_folder path then Folder path
+  else File path
+
 (* Its item in Deskbar's tray, an add-on its package installs. *)
 let deskbar_item = "/boot/system/data/Spotty/Deskbar item"
 
@@ -218,15 +320,19 @@ let spotty ~hidden () =
   | Error e ->
       prerr_endline
         ("Spotty could not show itself in Deskbar: " ^ Haiku.error_to_string e));
-  let excluded, set_excluded = R.create_signal (read_excluded ()) in
-  let keep_excluded folders =
-    R.set set_excluded folders;
-    write_excluded folders
+  let settings, set_settings = R.create_signal (read_settings ()) in
+  let change settings =
+    R.set set_settings settings;
+    write_settings settings
   in
   Window.while_ settings_shown (fun () ->
-      settings_window ~excluded ~set_excluded:keep_excluded ~close:(fun () ->
+      settings_window ~settings ~change ~close:(fun () ->
           R.set show_settings false));
   let query, set_query = R.create_signal "" in
+  (* Summoned again, it shows what was opened lately, not the last query. *)
+  R.create_effect (fun () ->
+      if (not (R.get shown)) && (R.get settings).remembers then
+        R.set set_query "");
   let selected, select = R.create_signal None in
   let holding attribute ~shortest =
     R.Derived
@@ -252,7 +358,34 @@ let spotty ~hidden () =
     Haiku.Query.live ~volumes:[ home ] ~limit:500
       (holding "name" ~shortest:shortest_file_query)
   in
-  let found =
+  let is_kept path = is_users_file ~excluded:(R.get settings).excluded path in
+  (* Looked for at each summons, as what was opened may have gone since. *)
+  let recent =
+    R.create_memo (fun () ->
+        let { remembers; recent; _ } = R.get settings in
+        if not (R.get shown && remembers) then []
+        else
+          List.filter_map
+            (fun path ->
+              let found = kind_of path in
+              let offered =
+                match found with
+                | Program _ | Game _ -> true
+                | Folder _ | File _ -> is_kept path
+              in
+              if offered && Sys.file_exists path then Some found else None)
+            recent
+          |> List.filteri (fun i _ -> i < rows))
+  in
+  let is_searched path =
+    let settings = R.get settings in
+    let folders = searches Folders settings
+    and documents = searches Documents settings in
+    is_kept path
+    && ((folders && documents)
+       || ((folders || documents) && Bool.equal folders (is_folder path)))
+  in
+  let searched =
     R.create_memo (fun () ->
         let query = R.get query in
         (* In the order a person reaches for them: what is installed, then
@@ -266,20 +399,29 @@ let spotty ~hidden () =
         in
         let files =
           Search.find ~limit:(rows_a_group * 2) ~query ~name:Filename.basename
-            (List.filter
-               (is_users_file ~excluded:(R.get excluded))
-               (R.get files))
+            (List.filter is_searched (R.get files))
         in
         let folders, documents = List.partition is_folder files in
+        let offered kind list =
+          if searches kind (R.get settings) then list else []
+        in
         let take n list = List.filteri (fun i _ -> i < n) list in
         take rows
           (List.concat
              [
-               best (named (fun path -> Program path) (R.get programs));
-               best (named (fun path -> Game path) (R.get games));
+               best
+                 (offered Programs
+                    (named (fun path -> Program path) (R.get programs)));
+               best
+                 (offered Games (named (fun path -> Game path) (R.get games)));
                take rows_a_group (List.map (fun path -> Folder path) folders);
                take rows_a_group (List.map (fun path -> File path) documents);
              ]))
+  in
+  let nothing_typed () = String.equal (String.trim (R.get query)) "" in
+  let found =
+    R.Derived
+      (fun () -> if nothing_typed () then R.get recent else R.get searched)
   in
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
   let reveal found =
@@ -291,7 +433,10 @@ let spotty ~hidden () =
   let start found =
     R.set show false;
     match Program.start (path_of found) with
-    | Ok () -> ()
+    | Ok () ->
+        let now = R.get settings in
+        if now.remembers then
+          change { now with recent = Recent.add (path_of found) now.recent }
     | Error e -> prerr_endline (Program.error_to_string e)
   in
   (* The first, until the arrow keys choose one that is still found. *)
@@ -304,27 +449,30 @@ let spotty ~hidden () =
         | Some _ | None -> List.nth_opt found 0)
   in
   <Palette
-    width=44.
-    margin=0.7
-    query_height=3.6
+    margin=No_spacing
     shown=(R.get shown)
-    icon=(File Sys.executable_name)
-    hint="Search programs, games and files"
-    query=(R.get query)
-    on_query=(fun text ->
-               R.set set_query text;
-               R.set select None)
     on_dismiss=(fun () -> R.set show false)>
-    <Results
-      items=(List.map row (R.get found))
-      selected=(fun found ->
-                 Option.fold (R.get selected) ~none:false ~some:(same found))
-      on_select=(fun found -> R.set select (Some found))
-      on_open=start
-      on_reveal=reveal
-      empty=(if String.equal (String.trim (R.get query)) "" then ""
-             else "No results")
-    />
+    <Frame width=(Exactly 44.)>
+      <Results
+        icon=(Icon.File Sys.executable_name)
+        hint="Search programs, games and files"
+        query=(R.get query)
+        on_query=(fun text ->
+                   R.set set_query text;
+                   R.set select None)
+        items=(if nothing_typed () then
+                 List.map
+                   (fun found -> { (row found) with Results.group = "Recent" })
+                   (R.get found)
+               else List.map row (R.get found))
+        selected=(fun found ->
+                   Option.fold (R.get selected) ~none:false ~some:(same found))
+        on_select=(fun found -> R.set select (Some found))
+        on_open=start
+        on_reveal=reveal
+        empty=(if nothing_typed () then "" else "No results")
+      />
+    </Frame>
   </Palette>
 
 let () =

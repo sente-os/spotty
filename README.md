@@ -4,7 +4,8 @@ Finds programs, games and files on [Haiku](https://www.haiku-os.org) and
 [air/OS](https://airos.works).
 
 Alt+Space, anywhere, or its icon in Deskbar's tray, shows a palette over every
-window. It searches as you type, and Enter opens the one selected.
+window. It shows what it opened lately, searches as you type, and Enter opens the
+one selected.
 
 ## Install
 

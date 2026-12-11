@@ -1,5 +1,5 @@
 #!/bin/bash
-NAME=spotty VERSION=0.1 REVISION=39
+NAME=spotty VERSION=0.1 REVISION=54
 SUMMARY="Spotty, which finds programs, games and files from Alt+Space"
 DESCRIPTION="A palette, as Spotlight's is, over every window and workspace: \
 Alt+Space anywhere, or its icon in Deskbar's tray, shows it; it finds \
@@ -38,6 +38,10 @@ g++ -O2 -shared -fPIC -Wall -Werror \
 mkdir -p "$STAGE$PREFIX/data/Spotty"
 g++ -O2 -shared -fPIC -Wall -Werror -o "$STAGE$PREFIX/data/Spotty/Deskbar item" \
 	"$REPO/packages/spotty/SpottyDeskbar.cpp" -lbe > "$WORK/deskbar.log" 2>&1
+# A file that wears the icon of Games, for its settings.
+touch "$STAGE$PREFIX/data/Spotty/Games"
+addattr -f "$REPO/packages/spotty/games.hvif" -c VICN BEOS:ICON "$STAGE$PREFIX/data/Spotty/Games"
+
 mkdir -p "$STAGE$PREFIX/data/user_launch"
 cp "$REPO/packages/spotty/spotty.launch" "$STAGE$PREFIX/data/user_launch/spotty"
 
