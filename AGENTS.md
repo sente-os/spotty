@@ -16,6 +16,8 @@ They run on any system.
 
 ```
 search/   what it offers for a query
+recent/   what was opened lately
+results/  what the palette shows
 bin/      the program
 test/     tests
 package/  its package's build, icons and file types, and, in C++, the key that

@@ -1,3 +1,11 @@
+(tests
+ (names test_search test_recent)
+ (modules test_search test_recent)
+ (libraries search recent alcotest))
+
 (test
- (name test_search)
- (libraries search alcotest))
+ (name test_results)
+ (modules test_results)
+ (libraries results guitype eio eio_main alcotest)
+ (preprocess
+  (pps ppx_guitype)))
