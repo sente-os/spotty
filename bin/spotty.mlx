@@ -38,7 +38,7 @@ let is_program path =
    settings, caches and packages' files would crowd them out, nor what is
    hidden, or in a hidden folder, nor what the user leaves out, as
    Spotlight's privacy list: a folder and all in it. *)
-let home = "/boot/home"
+let home = Files.folder Home
 
 let is_users_file ~excluded path =
   let within folder =
@@ -61,9 +61,7 @@ let in_home folder =
   else folder
 
 let settings_file =
-  Filename.concat
-    (Filename.concat (Haiku.Folder.find Settings) "Spotty")
-    "settings"
+  Filename.concat (Filename.concat (Files.folder Settings) "Spotty") "settings"
 
 (* What it searches for, each turned off on its own. *)
 type kind = Programs | Games | Folders | Documents
@@ -201,7 +199,7 @@ let settings_window ~settings ~change ~close =
     title="Spotty settings"
     size=(30., 0.)
     resizable=false
-    shortcuts=[ (Window.Escape, close) ]
+    shortcuts=[ (Key.Escape, close) ]
     on_close=close>
     <Checkbox checked=(R.get settings).remembers on_toggle=set_remembers>
       "Show recently opened items"
@@ -426,9 +424,9 @@ let spotty ~hidden () =
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
   let reveal found =
     R.set show false;
-    match Haiku.Tracker.show (path_of found) with
+    match Files.reveal (path_of found) with
     | Ok () -> ()
-    | Error e -> prerr_endline (Haiku.error_to_string e)
+    | Error e -> prerr_endline (Files.error_to_string e)
   in
   let start found =
     R.set show false;
