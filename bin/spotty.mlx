@@ -12,6 +12,12 @@
 open Guitype
 module R = Reactive
 
+(* The log Spotty writes on, as [spotty]: Guitype.Log sends it to the system's
+   log. *)
+let src = Logs.Src.create "spotty" ~doc:"Spotty, the program"
+
+module L = (val Logs.src_log src : Logs.LOG)
+
 (* Where Deskbar's menu finds programs; a signature elsewhere is a server's,
    a command's or a build's. *)
 let program_folders =
@@ -136,8 +142,8 @@ let write_settings ({ excluded; remembers; recent; kinds = _ } as settings) =
   with
   | Ok () -> ()
   | Error e ->
-      prerr_endline
-        ("Spotty could not keep its settings: " ^ Haiku.error_to_string e)
+      L.warn (fun m ->
+          m "the settings were not kept: %s" (Haiku.error_to_string e))
 
 (* Its settings, a window of its own as the palette has no menu: whether it
    shows what it opened lately, what it searches for, and the folders whose files it leaves out,
@@ -311,13 +317,16 @@ let spotty ~hidden () =
   App.on_quit (fun () ->
       (match Haiku.Deskbar.remove "Spotty" with
       | Ok () -> ()
-      | Error e -> prerr_endline (Haiku.error_to_string e));
+      | Error e ->
+          L.warn (fun m ->
+              m "the Deskbar item was not taken away: %s"
+                (Haiku.error_to_string e)));
       App.quit ());
   (match Haiku.Deskbar.add ~name:"Spotty" deskbar_item with
   | Ok () -> ()
   | Error e ->
-      prerr_endline
-        ("Spotty could not show itself in Deskbar: " ^ Haiku.error_to_string e));
+      L.warn (fun m ->
+          m "the Deskbar item was not added: %s" (Haiku.error_to_string e)));
   let settings, set_settings = R.create_signal (read_settings ()) in
   let change settings =
     R.set set_settings settings;
@@ -426,7 +435,10 @@ let spotty ~hidden () =
     R.set show false;
     match Files.reveal (path_of found) with
     | Ok () -> ()
-    | Error e -> prerr_endline (Files.error_to_string e)
+    | Error e ->
+        L.warn (fun m ->
+            m "a found item was not shown in Tracker: %s"
+              (Files.error_to_string e))
   in
   let start found =
     R.set show false;
@@ -435,7 +447,9 @@ let spotty ~hidden () =
         let now = R.get settings in
         if now.remembers then
           change { now with recent = Recent.add (path_of found) now.recent }
-    | Error e -> prerr_endline (Program.error_to_string e)
+    | Error e ->
+        L.warn (fun m ->
+            m "a found item was not opened: %s" (Program.error_to_string e))
   in
   (* The first, until the arrow keys choose one that is still found. *)
   let same a b = String.equal (path_of a) (path_of b) in
@@ -474,6 +488,7 @@ let spotty ~hidden () =
   </Palette>
 
 let () =
+  Log.setup ();
   (* Started at login with --hidden, it waits for a summons; started by
      one, it shows. *)
   let hidden = Array.exists (String.equal "--hidden") Sys.argv in
