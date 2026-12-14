@@ -5,6 +5,7 @@ DESCRIPTION="A palette, as Spotlight's is, over every window and workspace: \
 Alt+Space anywhere, or its icon in Deskbar's tray, shows it; it finds \
 programs, games and your files by name as you type, and Enter opens the \
 one selected."
+CATEGORIES="systemandutilities"
 LICENSE="MIT" COPYRIGHT="2026 Sente"
 HOMEPAGE="https://getsente.io"
 . "$(dirname "$0")/../lib.sh"
