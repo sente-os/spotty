@@ -313,7 +313,9 @@ let spotty ~hidden () =
   let shown, show = R.create_signal (not hidden) in
   let settings_shown, show_settings = R.create_signal false in
   App.on_reopen (fun () -> R.update show not);
-  App.on_settings (fun () -> R.set show_settings true);
+  App.on_settings (fun () ->
+      R.set show_settings true;
+      Window.to_front settings_shown);
   App.on_quit (fun () ->
       (match Haiku.Deskbar.remove "Spotty" with
       | Ok () -> ()
