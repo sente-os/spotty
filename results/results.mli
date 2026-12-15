@@ -9,9 +9,14 @@ type 'a item = {
   value : 'a;
 }
 
-type answer = { text : string; muted : bool }
-(** A text to show in place of the items, as an answer to the query: [muted]
-    while it says what is happening, not the answer itself. *)
+type answer = {
+  icon : Guitype.Icon.source;  (** who answers *)
+  text : string;
+  muted : bool;  (** while it says what is happening, not the answer *)
+  note : string;  (** under the panel, where the keys are said *)
+}
+(** A text shown in place of the items, as an answer to the query, laid out as a
+    row is. *)
 
 val make :
   icon:Guitype.Icon.source Guitype.Reactive.accessor ->

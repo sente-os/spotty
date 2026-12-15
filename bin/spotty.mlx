@@ -335,6 +335,9 @@ let same a b =
   | Ask a, Ask b -> String.equal a b
   | (Found _ | Ask _), _ -> false
 
+(* What the fiber that speaks to Brain is asked to do. *)
+type asked = Readiness | Question of string * unit Eio.Promise.t
+
 (* A launcher's answer is read at a glance, and shown as plain text. *)
 let instructions =
   "Answer in a sentence or two, in plain text, without Markdown."
@@ -376,8 +379,10 @@ let spotty ~hidden () =
     R.set set_settings settings;
     write_settings settings
   in
-  (* The Brain Kit, looked for once: Spotty starts again with the system. *)
-  let brain_installed = Program.installed Brain_client.Protocol.signature in
+  (* The Brain Kit, looked for once, as Spotty starts again with the
+     system; whether it has a model, at each summons. *)
+  let brain_installed = Brain.installed () in
+  let brain_ready, set_brain_ready = R.create_signal ~equals:Bool.equal false in
   Window.while_ settings_shown (fun () ->
       settings_window ~settings ~change ~brain:brain_installed ~close:(fun () ->
           R.set show_settings false));
@@ -440,7 +445,7 @@ let spotty ~hidden () =
   in
   let nothing_typed () = String.equal (String.trim (R.get query)) "" in
   let asks () =
-    brain_installed && (R.get settings).asks && not (nothing_typed ())
+    R.get brain_ready && (R.get settings).asks && not (nothing_typed ())
   in
   let searched =
     R.create_memo (fun () ->
@@ -486,57 +491,62 @@ let spotty ~hidden () =
   in
   (* Brain's answer to what was typed, in place of the rows, until the query
      changes or the palette goes. *)
-  let brain = Brain_client.connect () in
+  let brain = Brain.connect () in
   let answer, set_answer = R.create_signal None in
+  let answered ~muted text =
+    R.set set_answer
+      (Some
+         {
+           Results.icon = brain_icon;
+           text;
+           muted;
+           note = "Answered by Brain, on this computer";
+         })
+  in
   let stop_asking = ref ignore in
   let stop () =
     !stop_asking ();
     stop_asking := ignore;
     R.set set_answer None
   in
-  R.create_effect (fun () -> if not (R.get shown) then R.untrack stop);
-  (* Each question answered in one fiber made with the palette: a fiber a
-     key's handler made would end with the handler. *)
-  let questions = Eio.Stream.create max_int in
+  (* Each asked in one fiber made with the palette: a fiber a key's handler
+     made would end with the handler. *)
+  let asked = Eio.Stream.create max_int in
   let answer_each () =
-    let question, stopped = Eio.Stream.take questions in
-    let session = Brain_client.Session.create brain ~instructions () in
-    let written = Buffer.create 256 in
-    let on_text text =
-      Buffer.add_string written text;
-      R.set set_answer
-        (Some { Results.text = Buffer.contents written; muted = false })
-    in
-    match
-      Eio.Fiber.first
-        (fun () ->
-          Some (Brain_client.Session.respond session question ~on_text))
-        (fun () ->
-          Eio.Promise.await stopped;
-          None)
-    with
-    | None | Some (Ok (_ : string)) -> ()
-    | Some (Error e) ->
-        R.set set_answer
-          (Some
-             {
-               Results.text =
-                 String.capitalize_ascii (Brain_client.error_to_string e) ^ ".";
-               muted = true;
-             })
+    match Eio.Stream.take asked with
+    | Readiness -> R.set set_brain_ready (Brain.ready brain)
+    | Question (question, stopped) -> (
+        let written = Buffer.create 256 in
+        let on_text text =
+          Buffer.add_string written text;
+          answered ~muted:false (Buffer.contents written)
+        in
+        match
+          Eio.Fiber.first
+            (fun () -> Some (Brain.ask brain ~instructions question ~on_text))
+            (fun () ->
+              Eio.Promise.await stopped;
+              None)
+        with
+        | None | Some (Ok ()) -> ()
+        | Some (Error why) -> answered ~muted:true (String.capitalize_ascii why)
+        )
   in
   App.fork (fun () ->
       while true do
         answer_each ()
       done);
+  R.create_effect (fun () ->
+      if not (R.get shown) then R.untrack stop
+      else if brain_installed && (R.get settings).asks then
+        Eio.Stream.add asked Readiness);
   let ask question =
     stop ();
-    R.set set_answer
-      (Some { Results.text = "Asking Brain\u{2026}"; muted = true });
+    answered ~muted:true "Thinking\u{2026}";
     let stopped, resolver = Eio.Promise.create () in
     let stop_this () = ignore (Eio.Promise.try_resolve resolver () : bool) in
     stop_asking := stop_this;
-    Eio.Stream.add questions (question, stopped)
+    Eio.Stream.add asked (Question (question, stopped))
   in
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
   let reveal = function

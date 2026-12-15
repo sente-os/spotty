@@ -97,10 +97,18 @@ let an_answer_takes_the_rows'_place () =
   headless app
     (fun t ->
       Alcotest.(check bool) "the row" true (shows t "Ask Brain");
-      R.set set_answer (Some { Results.text = "Tuesday."; muted = false });
+      R.set set_answer
+        (Some
+           {
+             Results.icon = Type "text/plain";
+             text = "Tuesday.";
+             muted = false;
+             note = "Answered here";
+           });
       Headless.settle t;
       Alcotest.(check bool) "the answer" true (shows t "Tuesday.");
-      Alcotest.(check bool) "no row" false (shows t "Ask Brain"))
+      Alcotest.(check bool) "no row" false (shows t "Ask Brain");
+      Alcotest.(check bool) "who answered" true (shows t "Answered here"))
     ()
 
 let () =

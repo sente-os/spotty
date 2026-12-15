@@ -20,7 +20,7 @@ type 'a item = {
   value : 'a;
 }
 
-type answer = { text : string; muted : bool }
+type answer = { icon : Icon.source; text : string; muted : bool; note : string }
 type 'a row = Heading of string | Item of int * 'a item
 
 let rows items =
@@ -346,43 +346,65 @@ let field ~em ~icon ~hint ~query ~on_query =
             ])
        ())
 
-(* An answer in place of the items, wrapped, in the list's place. *)
+(* An answer in place of the items, laid out as a row is: its icon where a
+   row's is, and beside it the text at a name's size, wrapped. *)
 let answered ~em ~answer =
-  let text () = Option.fold (R.get answer) ~none:"" ~some:(fun a -> a.text) in
-  let muted () =
-    Option.fold (R.get answer) ~none:false ~some:(fun a -> a.muted)
+  let get f default = Option.fold (R.get answer) ~none:default ~some:f in
+  let text () = get (fun a -> a.text) "" in
+  let left = side +. margin em in
+  let span () : Paragraph.span =
+    {
+      from = 0;
+      upto = String.length (text ());
+      size = Heading;
+      bold = false;
+      italic = false;
+      fixed = false;
+      tone = (if get (fun a -> a.muted) false then Muted else Text);
+    }
   in
   Row.make
-    ~margin_left:(points ~em (query_left em -. gap em))
-    ~margin_right:(points ~em (outer em))
-    ~margin_top:(points ~em (gap em))
-    ~margin_bottom:(points ~em (gap em *. 2.))
+    ~spacing:(points ~em (gap em *. 2.))
+    ~margin_left:(points ~em left) ~margin_right:(points ~em left)
+    ~margin_top:(points ~em (list_top +. gap em))
+    ~margin_bottom:(points ~em (list_bottom +. gap em))
     ~children:
       (views
          [
+           Column.make ~spacing:(Const No_spacing)
+             ~children:
+               [
+                 Const
+                   (Icon.make
+                      ~size:(Const (icon_size em))
+                      ~source:
+                        (Derived (fun () -> get (fun a -> a.icon) (File "")))
+                      ());
+                 Const (Glue.make ());
+               ]
+             ();
            Scroll.make ~fitted:(Const true)
              ~children:
                (views
                   [
                     Paragraph.make
-                      ~spans:
-                        (Derived
-                           (fun () ->
-                             [
-                               {
-                                 Paragraph.from = 0;
-                                 upto = String.length (text ());
-                                 size = Body;
-                                 bold = false;
-                                 italic = false;
-                                 fixed = false;
-                                 tone = (if muted () then Muted else Text);
-                               };
-                             ]))
+                      ~spans:(Derived (fun () -> [ span () ]))
                       ~children:[ Derived text ] ();
                   ])
              ();
          ])
+    ()
+
+(* Under the shape, where the keys are said, who answered. *)
+let note ~answer =
+  let draw size =
+    draw_keys
+      [ (Option.fold (R.get answer) ~none:"" ~some:(fun a -> a.note), "") ]
+      size
+  in
+  Canvas.make ~width:(Const 8.)
+    ~height:(Const (fun ({ em; _ } : Drawing.size) -> keys_height em /. em))
+    ~draw:(Derived (fun () -> draw))
     ()
 
 let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
@@ -448,8 +470,7 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
            shape;
            show (fun () -> R.get listed) (fun () -> keys ~on_reveal);
            show silent (fun () -> nothing ~says);
-           show
-             (fun () -> alone () || R.get answering)
-             (fun () -> sized ~em ~height:gap (Glue.make ()));
+           show (fun () -> R.get answering) (fun () -> note ~answer);
+           show alone (fun () -> sized ~em ~height:gap (Glue.make ()));
          ])
     ()

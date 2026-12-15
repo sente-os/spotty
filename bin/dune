@@ -1,5 +1,5 @@
 (executable
  (name spotty)
- (libraries guitype brain-client recent results search eio eio_main logs)
+ (libraries guitype brain recent results search eio eio_main logs)
  (preprocess
   (pps ppx_guitype)))
