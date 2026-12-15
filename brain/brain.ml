@@ -1,4 +1,4 @@
-module Message = Guitype.Haiku.Message
+module Message = Guitype.Message
 module Program = Guitype.Program
 
 (* The service's signature and its messages' codes, from the Brain Kit's
@@ -49,8 +49,8 @@ let hear t ~what fields =
 
 let connect () =
   let t = { waiting = Hashtbl.create 4; last = 0 } in
-  Program.on_message ~from:signature (fun _sender ~what fields ->
-      hear t ~what fields);
+  Program.on_message ~from:signature (fun _sender ~name fields ->
+      hear t ~what:name fields);
   t
 
 (* Sends a request and waits for its end; cancelled, it asks the service to
@@ -64,7 +64,7 @@ let request t ~what fields ~on_text =
     ~finally:(fun () -> Hashtbl.remove t.waiting id)
     (fun () ->
       match
-        Program.send signature ~what (("id", Message.String id) :: fields)
+        Program.send signature ~name:what (("id", Message.String id) :: fields)
       with
       | Error e -> Error (Program.delivery_to_string e)
       | Ok () -> (
@@ -72,7 +72,7 @@ let request t ~what fields ~on_text =
           with Eio.Cancel.Cancelled _ as cancelled ->
             Eio.Cancel.protect (fun () ->
                 match
-                  Program.send signature ~what:stop_code [ ("id", String id) ]
+                  Program.send signature ~name:stop_code [ ("id", String id) ]
                 with
                 | Ok () | Error (`Undelivered _) -> ());
             raise cancelled))
@@ -91,7 +91,7 @@ let carry_on_code = "BKcn"
 
 let carry_on ~question ~answer =
   match
-    Program.send window ~what:carry_on_code
+    Program.send window ~name:carry_on_code
       (said "user" question
       :: (if String.equal answer "" then [] else [ said "assistant" answer ]))
   with
