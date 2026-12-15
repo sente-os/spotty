@@ -383,13 +383,12 @@ let spotty ~hidden () =
     R.set set_settings settings;
     write_settings settings
   in
-  (* The Brain Kit, looked for once, as Spotty starts again with the
-     system; whether it has a model, at each summons. *)
-  let brain_installed = Brain.installed () in
+  (* Whether the Brain Kit is installed and has a model, asked at each
+     summons: Spotty runs on as it is installed and uninstalled. *)
   let brain_ready, set_brain_ready = R.create_signal ~equals:Bool.equal false in
   Window.while_ settings_shown (fun () ->
-      settings_window ~settings ~change ~brain:brain_installed ~close:(fun () ->
-          R.set show_settings false));
+      settings_window ~settings ~change ~brain:(Brain.installed ())
+        ~close:(fun () -> R.set show_settings false));
   let query, set_query = R.create_signal "" in
   (* Summoned again, it shows what was opened lately, not the last query. *)
   R.create_effect (fun () ->
@@ -522,7 +521,9 @@ let spotty ~hidden () =
   let asked = Eio.Stream.create max_int in
   let answer_each () =
     match Eio.Stream.take asked with
-    | Readiness -> R.set set_brain_ready (Brain.ready brain)
+    | Readiness ->
+        (* Its service may still run once its package is gone. *)
+        R.set set_brain_ready (Brain.installed () && Brain.ready brain)
     | Carry_on (question, answer) -> Brain.carry_on ~question ~answer
     | Question (question, stopped, written) -> (
         let on_text text =
@@ -546,8 +547,7 @@ let spotty ~hidden () =
       done);
   R.create_effect (fun () ->
       if not (R.get shown) then R.untrack stop
-      else if brain_installed && (R.get settings).asks then
-        Eio.Stream.add asked Readiness);
+      else if (R.get settings).asks then Eio.Stream.add asked Readiness);
   let ask question =
     stop ();
     answered ~muted:true "Thinking\u{2026}";
