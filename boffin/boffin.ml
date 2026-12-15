@@ -1,9 +1,9 @@
 module Message = Guitype.Message
 module Program = Guitype.Program
 
-(* The service's signature and its messages' codes, from the Brain Kit's
+(* The service's signature and its messages' codes, from the Boffin Kit's
    README. *)
-let signature = "application/x-vnd.sente-brain-server"
+let signature = "application/x-vnd.sente-boffin-server"
 let ask_code = "BKas"
 let stop_code = "BKst"
 let readiness_code = "BKrq"
@@ -44,7 +44,7 @@ let hear t ~what fields =
           else if String.equal what failed_code then
             match field "why" fields with
             | String why :: _ -> finish (Error why)
-            | _ -> finish (Error "Brain did not say why.")))
+            | _ -> finish (Error "Boffin did not say why.")))
   | _ -> ()
 
 let connect () =
@@ -85,8 +85,8 @@ let ready t =
 let said role text : string * Message.value =
   ("message", Message [ ("role", String role); ("text", String text) ])
 
-(* Brain's window, which carries on a conversation as a new chat. *)
-let window = "application/x-vnd.sente-brain"
+(* Boffin's window, which carries on a conversation as a new chat. *)
+let window = "application/x-vnd.sente-boffin"
 let carry_on_code = "BKcn"
 
 let carry_on ~question ~answer =

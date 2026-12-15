@@ -3,7 +3,7 @@
  (libraries
   guitype
   guitype.haiku
-  brain
+  boffin
   recent
   results
   search

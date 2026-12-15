@@ -78,7 +78,7 @@ let an_answer_takes_the_rows'_place () =
         hint="Find"
         query="day"
         on_query=ignore
-        items=[ item "Ask Brain" ]
+        items=[ item "Ask Boffin" ]
         selected=(fun _ -> false)
         on_select=ignore
         on_open=ignore
@@ -98,7 +98,7 @@ let an_answer_takes_the_rows'_place () =
   in
   headless app
     (fun t ->
-      Alcotest.(check bool) "the row" true (shows t "Ask Brain");
+      Alcotest.(check bool) "the row" true (shows t "Ask Boffin");
       R.set set_answer
         (Some
            {
@@ -110,7 +110,7 @@ let an_answer_takes_the_rows'_place () =
            });
       Headless.settle t;
       Alcotest.(check bool) "the answer" true (shows t "Tuesday.");
-      Alcotest.(check bool) "no row" false (shows t "Ask Brain");
+      Alcotest.(check bool) "no row" false (shows t "Ask Boffin");
       Alcotest.(check bool) "who answered" true (shows t "Answered here");
       Alcotest.(check bool) "what Enter does" true (shows t "Go on");
       Headless.key t Enter;

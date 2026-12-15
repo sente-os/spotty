@@ -1,9 +1,9 @@
-(** Brain, asked by the Brain Kit's messages, as its README writes them. Nothing
-    of the Brain Kit is linked: Spotty offers to ask only where it is installed
-    and ready, as Games offers an emulator only where one is. *)
+(** Boffin, asked by the Boffin Kit's messages, as its README writes them.
+    Nothing of the Boffin Kit is linked: Spotty offers to ask only where it is
+    installed and ready, as Games offers an emulator only where one is. *)
 
 val installed : unit -> bool
-(** Whether the Brain Kit's service is on this computer. *)
+(** Whether the Boffin Kit's service is on this computer. *)
 
 type t
 
@@ -29,6 +29,6 @@ val ask :
     is called in a fiber; cancelling the fiber stops the answer. *)
 
 val carry_on : question:string -> answer:string -> unit
-(** Opens the question and its answer in Brain's window, as a new chat to carry
+(** Opens the question and its answer in Boffin's window, as a new chat to carry
     on, starting it if it is not running, and brings it to the front. It waits,
     so it is called in a fiber. *)

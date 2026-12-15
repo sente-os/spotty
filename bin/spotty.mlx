@@ -94,7 +94,7 @@ type settings = {
   excluded : string list;  (** folders whose files it leaves out *)
   remembers : bool;  (** whether it shows what it opened lately *)
   recent : string list;  (** what that is, newest first *)
-  asks : bool;  (** whether it offers to ask Brain what is typed *)
+  asks : bool;  (** whether it offers to ask Boffin what is typed *)
 }
 
 let read_settings () =
@@ -119,7 +119,7 @@ let read_settings () =
     excluded = texts "excluded";
     remembers = is_on "remembers";
     recent = texts "recent";
-    asks = is_on "asks Brain";
+    asks = is_on "asks Boffin";
   }
 
 let searches kind settings =
@@ -140,7 +140,7 @@ let write_settings
          [
            [
              ("remembers", Haiku.Message.Bool remembers);
-             ("asks Brain", Bool asks);
+             ("asks Boffin", Bool asks);
            ];
            List.map on kinds;
            texts "excluded" excluded;
@@ -155,7 +155,7 @@ let write_settings
 (* Its settings, a window of its own as the palette has no menu: whether it
    shows what it opened lately, what it searches for, and the folders whose files it leaves out,
    added with the folder panel. *)
-let settings_window ~settings ~change ~close ~brain =
+let settings_window ~settings ~change ~close ~boffin =
   let excluded = R.Derived (fun () -> (R.get settings).excluded) in
   let set_excluded excluded = change { (R.get settings) with excluded } in
   (* Turned off, it forgets what it remembered. *)
@@ -217,12 +217,12 @@ let settings_window ~settings ~change ~close ~brain =
     <Checkbox checked=(R.get settings).remembers on_toggle=set_remembers>
       "Show recently opened items"
     </Checkbox>
-    <Show when_=brain>
+    <Show when_=boffin>
       (fun () ->
         <Checkbox
           checked=(R.get settings).asks
           on_toggle=(fun asks -> change { (R.get settings) with asks })>
-          "Offer to ask Brain"
+          "Offer to ask Boffin"
         </Checkbox>)
     </Show>
     <Column spacing=Small>
@@ -312,21 +312,21 @@ let row found : _ Results.item =
 let path_of = function
   | Program path | Game path | Folder path | File path -> path
 
-(* What a row offers: something found, or to ask Brain what was typed, as
+(* What a row offers: something found, or to ask Boffin what was typed, as
    Alfred's and Raycast's last rows offer to ask. *)
 type offer = Found of found | Ask of string
 
-(* Brain's window wears the Brain Kit's icon. *)
-let brain_icon : Icon.source = File "/boot/system/apps/Brain"
+(* Boffin's window wears the Boffin Kit's icon. *)
+let boffin_icon : Icon.source = File "/boot/system/apps/Boffin"
 
 let offer_row = function
   | Found found -> { (row found) with value = Found found }
   | Ask question ->
       {
-        Results.icon = brain_icon;
-        name = "Ask Brain";
+        Results.icon = boffin_icon;
+        name = "Ask Boffin";
         detail = "\u{201c}" ^ question ^ "\u{201d}";
-        group = "Brain";
+        group = "Boffin";
         value = Ask question;
       }
 
@@ -336,7 +336,7 @@ let same a b =
   | Ask a, Ask b -> String.equal a b
   | (Found _ | Ask _), _ -> false
 
-(* What the fiber that speaks to Brain is asked to do. *)
+(* What the fiber that speaks to Boffin is asked to do. *)
 type asked =
   | Readiness
   | Question of string * unit Eio.Promise.t * Buffer.t
@@ -383,11 +383,13 @@ let spotty ~hidden () =
     R.set set_settings settings;
     write_settings settings
   in
-  (* Whether the Brain Kit is installed and has a model, asked at each
+  (* Whether the Boffin Kit is installed and has a model, asked at each
      summons: Spotty runs on as it is installed and uninstalled. *)
-  let brain_ready, set_brain_ready = R.create_signal ~equals:Bool.equal false in
+  let boffin_ready, set_boffin_ready =
+    R.create_signal ~equals:Bool.equal false
+  in
   Window.while_ settings_shown (fun () ->
-      settings_window ~settings ~change ~brain:(Brain.installed ())
+      settings_window ~settings ~change ~boffin:(Boffin.installed ())
         ~close:(fun () -> R.set show_settings false));
   let query, set_query = R.create_signal "" in
   (* Summoned again, it shows what was opened lately, not the last query. *)
@@ -448,7 +450,7 @@ let spotty ~hidden () =
   in
   let nothing_typed () = String.equal (String.trim (R.get query)) "" in
   let asks () =
-    R.get brain_ready && (R.get settings).asks && not (nothing_typed ())
+    R.get boffin_ready && (R.get settings).asks && not (nothing_typed ())
   in
   let searched =
     R.create_memo (fun () ->
@@ -492,19 +494,19 @@ let spotty ~hidden () =
           List.map (fun f -> Found f) (R.get searched)
           @ if asks () then [ Ask (String.trim (R.get query)) ] else [])
   in
-  (* Brain's answer to what was typed, in place of the rows, until the query
+  (* Boffin's answer to what was typed, in place of the rows, until the query
      changes or the palette goes. *)
-  let brain = Brain.connect () in
+  let boffin = Boffin.connect () in
   let answer, set_answer = R.create_signal None in
   let answered ~muted text =
     R.set set_answer
       (Some
          {
-           Results.icon = brain_icon;
+           Results.icon = boffin_icon;
            text;
            muted;
-           note = "Answered by Brain, on this computer";
-           action = "Continue in Brain";
+           note = "Answered by Boffin, on this computer";
+           action = "Continue in Boffin";
          })
   in
   let stop_asking = ref ignore in
@@ -523,8 +525,8 @@ let spotty ~hidden () =
     match Eio.Stream.take asked with
     | Readiness ->
         (* Its service may still run once its package is gone. *)
-        R.set set_brain_ready (Brain.installed () && Brain.ready brain)
-    | Carry_on (question, answer) -> Brain.carry_on ~question ~answer
+        R.set set_boffin_ready (Boffin.installed () && Boffin.ready boffin)
+    | Carry_on (question, answer) -> Boffin.carry_on ~question ~answer
     | Question (question, stopped, written) -> (
         let on_text text =
           Buffer.add_string written text;
@@ -532,7 +534,7 @@ let spotty ~hidden () =
         in
         match
           Eio.Fiber.first
-            (fun () -> Some (Brain.ask brain ~instructions question ~on_text))
+            (fun () -> Some (Boffin.ask boffin ~instructions question ~on_text))
             (fun () ->
               Eio.Promise.await stopped;
               None)
@@ -558,7 +560,7 @@ let spotty ~hidden () =
     asking := Some (question, written);
     Eio.Stream.add asked (Question (question, stopped, written))
   in
-  (* The question and its answer so far, carried on in Brain's window. *)
+  (* The question and its answer so far, carried on in Boffin's window. *)
   let carry_on () =
     match !asking with
     | Some (question, written) ->
