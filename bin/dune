@@ -1,5 +1,14 @@
 (executable
  (name spotty)
- (libraries guitype brain recent results search eio eio_main logs)
+ (libraries
+  guitype
+  guitype.haiku
+  brain
+  recent
+  results
+  search
+  eio
+  eio_main
+  logs)
  (preprocess
   (pps ppx_guitype)))

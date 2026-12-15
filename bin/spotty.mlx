@@ -10,6 +10,7 @@
    already made. *)
 
 open Guitype
+module Haiku = Guitype_haiku
 module R = Reactive
 
 (* The log Spotty writes on, as [spotty]: Guitype.Log sends it to the system's
