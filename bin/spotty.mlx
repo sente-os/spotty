@@ -495,41 +495,48 @@ let spotty ~hidden () =
     R.set set_answer None
   in
   R.create_effect (fun () -> if not (R.get shown) then R.untrack stop);
+  (* Each question answered in one fiber made with the palette: a fiber a
+     key's handler made would end with the handler. *)
+  let questions = Eio.Stream.create max_int in
+  let answer_each () =
+    let question, stopped = Eio.Stream.take questions in
+    let session = Brain_client.Session.create brain ~instructions () in
+    let written = Buffer.create 256 in
+    let on_text text =
+      Buffer.add_string written text;
+      R.set set_answer
+        (Some { Results.text = Buffer.contents written; muted = false })
+    in
+    match
+      Eio.Fiber.first
+        (fun () ->
+          Some (Brain_client.Session.respond session question ~on_text))
+        (fun () ->
+          Eio.Promise.await stopped;
+          None)
+    with
+    | None | Some (Ok (_ : string)) -> ()
+    | Some (Error e) ->
+        R.set set_answer
+          (Some
+             {
+               Results.text =
+                 String.capitalize_ascii (Brain_client.error_to_string e) ^ ".";
+               muted = true;
+             })
+  in
+  App.fork (fun () ->
+      while true do
+        answer_each ()
+      done);
   let ask question =
     stop ();
     R.set set_answer
       (Some { Results.text = "Asking Brain\u{2026}"; muted = true });
     let stopped, resolver = Eio.Promise.create () in
-    stop_asking :=
-      fun () ->
-        ignore (Eio.Promise.try_resolve resolver () : bool);
-        App.fork (fun () ->
-            let session = Brain_client.Session.create brain ~instructions () in
-            let written = Buffer.create 256 in
-            let on_text text =
-              Buffer.add_string written text;
-              R.set set_answer
-                (Some { Results.text = Buffer.contents written; muted = false })
-            in
-            match
-              Eio.Fiber.first
-                (fun () ->
-                  Some (Brain_client.Session.respond session question ~on_text))
-                (fun () ->
-                  Eio.Promise.await stopped;
-                  None)
-            with
-            | None | Some (Ok (_ : string)) -> ()
-            | Some (Error e) ->
-                R.set set_answer
-                  (Some
-                     {
-                       Results.text =
-                         String.capitalize_ascii
-                           (Brain_client.error_to_string e)
-                         ^ ".";
-                       muted = true;
-                     }))
+    let stop_this () = ignore (Eio.Promise.try_resolve resolver () : bool) in
+    stop_asking := stop_this;
+    Eio.Stream.add questions (question, stopped)
   in
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
   let reveal = function
