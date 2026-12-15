@@ -34,6 +34,8 @@
  (depends
   (ocaml
    (>= 5.5))
+  (brain-client
+   (>= 0.1.0))
   (guitype
    (and
     (>= 0.5.0)

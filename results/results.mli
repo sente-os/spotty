@@ -9,6 +9,10 @@ type 'a item = {
   value : 'a;
 }
 
+type answer = { text : string; muted : bool }
+(** A text to show in place of the items, as an answer to the query: [muted]
+    while it says what is happening, not the answer itself. *)
+
 val make :
   icon:Guitype.Icon.source Guitype.Reactive.accessor ->
   hint:string Guitype.Reactive.fixed ->
@@ -20,5 +24,6 @@ val make :
   on_open:('a -> unit) ->
   ?on_reveal:('a -> unit) ->
   ?empty:string Guitype.Reactive.accessor ->
+  ?answer:answer option Guitype.Reactive.accessor ->
   unit ->
   Guitype.View.t

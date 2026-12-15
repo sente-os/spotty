@@ -10,6 +10,7 @@ module Row = Guitype.Row
 module Scroll = Guitype.Scroll
 module Search_field = Guitype.Search_field
 module Show = Guitype.Show
+module Paragraph = Guitype.Paragraph
 
 type 'a item = {
   icon : Icon.source;
@@ -19,6 +20,7 @@ type 'a item = {
   value : 'a;
 }
 
+type answer = { text : string; muted : bool }
 type 'a row = Heading of string | Item of int * 'a item
 
 let rows items =
@@ -344,13 +346,58 @@ let field ~em ~icon ~hint ~query ~on_query =
             ])
        ())
 
+(* An answer in place of the items, wrapped, in the list's place. *)
+let answered ~em ~answer =
+  let text () = Option.fold (R.get answer) ~none:"" ~some:(fun a -> a.text) in
+  let muted () =
+    Option.fold (R.get answer) ~none:false ~some:(fun a -> a.muted)
+  in
+  Row.make
+    ~margin_left:(points ~em (query_left em -. gap em))
+    ~margin_right:(points ~em (outer em))
+    ~margin_top:(points ~em (gap em))
+    ~margin_bottom:(points ~em (gap em *. 2.))
+    ~children:
+      (views
+         [
+           Scroll.make ~fitted:(Const true)
+             ~children:
+               (views
+                  [
+                    Paragraph.make
+                      ~spans:
+                        (Derived
+                           (fun () ->
+                             [
+                               {
+                                 Paragraph.from = 0;
+                                 upto = String.length (text ());
+                                 size = Body;
+                                 bold = false;
+                                 italic = false;
+                                 fixed = false;
+                                 tone = (if muted () then Muted else Text);
+                               };
+                             ]))
+                      ~children:[ Derived text ] ();
+                  ])
+             ();
+         ])
+    ()
+
 let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
-    ?on_reveal ?(empty = R.Const "") () =
+    ?on_reveal ?(empty = R.Const "") ?(answer = R.Const None) () =
   R.untrack @@ fun () ->
   let em = Drawing.font_size () in
-  let found =
+  let answering =
+    R.create_memo ~equals:Bool.equal (fun () -> Option.is_some (R.get answer))
+  in
+  let listed =
     R.create_memo ~equals:Bool.equal (fun () ->
-        not (List.is_empty (R.get items)))
+        (not (R.get answering)) && not (List.is_empty (R.get items)))
+  in
+  let found =
+    R.create_memo ~equals:Bool.equal (fun () -> R.get listed || R.get answering)
   in
   let says = R.create_memo ~equals:String.equal (fun () -> R.get empty) in
   let silent () = (not (R.get found)) && not (String.equal (R.get says) "") in
@@ -383,7 +430,10 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
                  (views
                     [
                       field ~em ~icon ~hint ~query ~on_query;
-                      show (fun () -> R.get found) list;
+                      show (fun () -> R.get listed) list;
+                      show
+                        (fun () -> R.get answering)
+                        (fun () -> answered ~em ~answer);
                     ])
                ();
            ])
@@ -396,8 +446,10 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
       (views
          [
            shape;
-           show (fun () -> R.get found) (fun () -> keys ~on_reveal);
+           show (fun () -> R.get listed) (fun () -> keys ~on_reveal);
            show silent (fun () -> nothing ~says);
-           show alone (fun () -> sized ~em ~height:gap (Glue.make ()));
+           show
+             (fun () -> alone () || R.get answering)
+             (fun () -> sized ~em ~height:gap (Glue.make ()));
          ])
     ()

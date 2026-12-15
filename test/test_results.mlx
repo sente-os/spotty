@@ -65,6 +65,44 @@ let results_open_and_reveal () =
       said t "dismissed")
     ()
 
+let an_answer_takes_the_rows'_place () =
+  let answer, set_answer = R.create_signal None in
+  let app () =
+    let item name : _ Results.item =
+      { icon = Type "text/plain"; name; detail = ""; group = ""; value = name }
+    in
+    <Palette shown=true on_dismiss=ignore>
+      <Results
+        icon=(Icon.Type "text/plain")
+        hint="Find"
+        query="day"
+        on_query=ignore
+        items=[ item "Ask Brain" ]
+        selected=(fun _ -> false)
+        on_select=ignore
+        on_open=ignore
+        answer=(R.get answer)
+      />
+    </Palette>
+  in
+  let shows t text =
+    let screen = Headless.screen t in
+    let n = String.length text in
+    let rec from i =
+      i + n <= String.length screen
+      && (String.equal (String.sub screen i n) text || from (i + 1))
+    in
+    from 0
+  in
+  headless app
+    (fun t ->
+      Alcotest.(check bool) "the row" true (shows t "Ask Brain");
+      R.set set_answer (Some { Results.text = "Tuesday."; muted = false });
+      Headless.settle t;
+      Alcotest.(check bool) "the answer" true (shows t "Tuesday.");
+      Alcotest.(check bool) "no row" false (shows t "Ask Brain"))
+    ()
+
 let () =
   Alcotest.run "results"
     [
@@ -72,5 +110,7 @@ let () =
         [
           Alcotest.test_case "results open and reveal" `Quick
             results_open_and_reveal;
+          Alcotest.test_case "an answer takes the rows' place" `Quick
+            an_answer_takes_the_rows'_place;
         ] );
     ]
