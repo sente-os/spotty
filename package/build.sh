@@ -51,4 +51,4 @@ cp "$REPO/packages/spotty/spotty.launch" "$STAGE$PREFIX/data/user_launch/spotty"
 MENU=$STAGE$PREFIX/data/deskbar/menu/Applications
 mkdir -p "$MENU"
 ln -s ../../../../apps/Spotty "$MENU/Spotty"
-create_package lib:libcurl
+create_package
