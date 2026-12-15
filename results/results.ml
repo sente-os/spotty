@@ -10,7 +10,6 @@ module Row = Guitype.Row
 module Scroll = Guitype.Scroll
 module Search_field = Guitype.Search_field
 module Show = Guitype.Show
-module Paragraph = Guitype.Paragraph
 
 type 'a item = {
   icon : Icon.source;
@@ -20,7 +19,14 @@ type 'a item = {
   value : 'a;
 }
 
-type answer = { icon : Icon.source; text : string; muted : bool; note : string }
+type answer = {
+  icon : Icon.source;
+  text : string;
+  muted : bool;
+  note : string;
+  action : string;
+}
+
 type 'a row = Heading of string | Item of int * 'a item
 
 let rows items =
@@ -346,61 +352,108 @@ let field ~em ~icon ~hint ~query ~on_query =
             ])
        ())
 
-(* An answer in place of the items, laid out as a row is: its icon where a
-   row's is, and beside it the text at a name's size, wrapped. *)
-let answered ~em ~answer =
-  let get f default = Option.fold (R.get answer) ~none:default ~some:f in
-  let text () = get (fun a -> a.text) "" in
-  let left = side +. margin em in
-  let span () : Paragraph.span =
-    {
-      from = 0;
-      upto = String.length (text ());
-      size = Heading;
-      bold = false;
-      italic = false;
-      fixed = false;
-      tone = (if get (fun a -> a.muted) false then Muted else Text);
-    }
+(* An answer's text, a little larger than the plain font, as it is read
+   whole rather than glanced at as a row's name is. *)
+let answer_size em = Float.round (em *. 1.15)
+
+(* The text in lines no wider than [width]: each of its paragraphs on lines
+   of their own, broken between words. *)
+let wrap ~size ~width text =
+  let fits line = Drawing.text_width ~size line <= width in
+  let paragraph text =
+    let words =
+      List.filter
+        (fun word -> not (String.equal word ""))
+        (String.split_on_char ' ' text)
+    in
+    let lines, last =
+      List.fold_left
+        (fun (lines, line) word ->
+          match line with
+          | "" -> (lines, word)
+          | line ->
+              let longer = line ^ " " ^ word in
+              if fits longer then (lines, longer) else (line :: lines, word))
+        ([], "") words
+    in
+    List.rev (last :: lines)
   in
-  Row.make
-    ~spacing:(points ~em (gap em *. 2.))
-    ~margin_left:(points ~em left) ~margin_right:(points ~em left)
-    ~margin_top:(points ~em (list_top +. gap em))
-    ~margin_bottom:(points ~em (list_bottom +. gap em))
+  List.concat_map paragraph (String.split_on_char '\n' (String.trim text))
+
+(* Where the answer's lines go, at a canvas's width. *)
+let answer_lines ~em ~width text =
+  wrap ~size:(answer_size em)
+    ~width:(Float.max (em *. 4.) (width -. text_left em -. margin em))
+    text
+
+let answer_height ~em lines =
+  Float.max (icon_size em)
+    (line (answer_size em) *. Float.of_int (List.length lines))
+  +. (gap em *. 3.)
+
+(* An answer in place of the items, laid out as a row is: its icon where a
+   row's is, and beside it the whole text, wrapped; Enter does what the bar
+   under it says. *)
+let answered ~em ~answer ~on_answer =
+  let get f default = Option.fold (R.get answer) ~none:default ~some:f in
+  let draw ({ width; em; _ } : Drawing.size) =
+    let size = answer_size em in
+    let lines = answer_lines ~em ~width (get (fun a -> a.text) "") in
+    let top = Float.round (gap em *. 1.5) in
+    let ink : Drawing.color =
+      if get (fun a -> a.muted) false then muted ~on:Panel Document_text
+      else Document_text
+    in
+    let icon = icon_size em in
+    Drawing.icon
+      (get (fun a -> a.icon) (File ""))
+      { left = margin em; top; right = margin em +. icon; bottom = top +. icon }
+    :: List.mapi
+         (fun i text ->
+           Drawing.text ink ~size
+             {
+               x = text_left em;
+               y = top +. (line size *. (Float.of_int i +. middle));
+             }
+             text)
+         lines
+  in
+  Row.make ~margin_left:(points ~em side) ~margin_right:(points ~em side)
+    ~margin_top:(points ~em list_top) ~margin_bottom:(points ~em list_bottom)
     ~children:
       (views
          [
-           Column.make ~spacing:(Const No_spacing)
-             ~children:
-               [
-                 Const
-                   (Icon.make
-                      ~size:(Const (icon_size em))
-                      ~source:
-                        (Derived (fun () -> get (fun a -> a.icon) (File "")))
-                      ());
-                 Const (Glue.make ());
-               ]
-             ();
            Scroll.make ~fitted:(Const true)
              ~children:
                (views
                   [
-                    Paragraph.make
-                      ~spans:(Derived (fun () -> [ span () ]))
-                      ~children:[ Derived text ] ();
+                    Canvas.make ~width:(Const 8.)
+                      ~height:
+                        (Derived
+                           (fun () ->
+                             let text = get (fun a -> a.text) "" in
+                             fun ({ em; width; _ } : Drawing.size) ->
+                               answer_height ~em (answer_lines ~em ~width text)
+                               /. em))
+                      ~draw:(Derived (fun () -> draw))
+                      ~on_key:(function
+                        | Enter -> on_answer ()
+                        | Up | Down | Left | Right | Page_up | Page_down | Home
+                        | End | Escape | Backspace | Delete | Char _ | Command _
+                          ->
+                            ())
+                      ();
                   ])
              ();
          ])
     ()
 
-(* Under the shape, where the keys are said, who answered. *)
+(* Under the shape, where the keys are said: what Enter does, and who
+   answered. *)
 let note ~answer =
   let draw size =
-    draw_keys
-      [ (Option.fold (R.get answer) ~none:"" ~some:(fun a -> a.note), "") ]
-      size
+    Option.fold (R.get answer) ~none:[] ~some:(fun a ->
+        draw_keys [ (a.action, "Enter"); (a.note, "") ] size)
   in
   Canvas.make ~width:(Const 8.)
     ~height:(Const (fun ({ em; _ } : Drawing.size) -> keys_height em /. em))
@@ -408,7 +461,8 @@ let note ~answer =
     ()
 
 let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
-    ?on_reveal ?(empty = R.Const "") ?(answer = R.Const None) () =
+    ?on_reveal ?(empty = R.Const "") ?(answer = R.Const None)
+    ?(on_answer = ignore) () =
   R.untrack @@ fun () ->
   let em = Drawing.font_size () in
   let answering =
@@ -455,7 +509,7 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
                       show (fun () -> R.get listed) list;
                       show
                         (fun () -> R.get answering)
-                        (fun () -> answered ~em ~answer);
+                        (fun () -> answered ~em ~answer ~on_answer);
                     ])
                ();
            ])

@@ -14,6 +14,7 @@ type answer = {
   text : string;
   muted : bool;  (** while it says what is happening, not the answer *)
   note : string;  (** under the panel, where the keys are said *)
+  action : string;  (** what Enter does with it, said beside the note *)
 }
 (** A text shown in place of the items, as an answer to the query, laid out as a
     row is. *)
@@ -30,5 +31,6 @@ val make :
   ?on_reveal:('a -> unit) ->
   ?empty:string Guitype.Reactive.accessor ->
   ?answer:answer option Guitype.Reactive.accessor ->
+  ?on_answer:(unit -> unit) ->
   unit ->
   Guitype.View.t

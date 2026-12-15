@@ -336,11 +336,14 @@ let same a b =
   | (Found _ | Ask _), _ -> false
 
 (* What the fiber that speaks to Brain is asked to do. *)
-type asked = Readiness | Question of string * unit Eio.Promise.t
+type asked =
+  | Readiness
+  | Question of string * unit Eio.Promise.t * Buffer.t
+  | Carry_on of string * string
 
 (* A launcher's answer is read at a glance, and shown as plain text. *)
 let instructions =
-  "Answer in a sentence or two, in plain text, without Markdown."
+  "Answer briefly, in a few sentences at most, in plain text, without Markdown."
 
 let is_folder path =
   match Sys.is_directory path with is -> is | exception Sys_error _ -> false
@@ -501,12 +504,16 @@ let spotty ~hidden () =
            text;
            muted;
            note = "Answered by Brain, on this computer";
+           action = "Continue in Brain";
          })
   in
   let stop_asking = ref ignore in
+  (* What was asked last, and its answer as far as it is written. *)
+  let asking = ref None in
   let stop () =
     !stop_asking ();
     stop_asking := ignore;
+    asking := None;
     R.set set_answer None
   in
   (* Each asked in one fiber made with the palette: a fiber a key's handler
@@ -515,8 +522,8 @@ let spotty ~hidden () =
   let answer_each () =
     match Eio.Stream.take asked with
     | Readiness -> R.set set_brain_ready (Brain.ready brain)
-    | Question (question, stopped) -> (
-        let written = Buffer.create 256 in
+    | Carry_on (question, answer) -> Brain.carry_on ~question ~answer
+    | Question (question, stopped, written) -> (
         let on_text text =
           Buffer.add_string written text;
           answered ~muted:false (Buffer.contents written)
@@ -546,7 +553,19 @@ let spotty ~hidden () =
     let stopped, resolver = Eio.Promise.create () in
     let stop_this () = ignore (Eio.Promise.try_resolve resolver () : bool) in
     stop_asking := stop_this;
-    Eio.Stream.add asked (Question (question, stopped))
+    let written = Buffer.create 256 in
+    asking := Some (question, written);
+    Eio.Stream.add asked (Question (question, stopped, written))
+  in
+  (* The question and its answer so far, carried on in Brain's window. *)
+  let carry_on () =
+    match !asking with
+    | Some (question, written) ->
+        let answer = Buffer.contents written in
+        stop ();
+        R.set show false;
+        Eio.Stream.add asked (Carry_on (question, answer))
+    | None -> ()
   in
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
   let reveal = function
@@ -608,6 +627,7 @@ let spotty ~hidden () =
         on_reveal=reveal
         empty=(if nothing_typed () then "" else "No results")
         answer=(R.get answer)
+        on_answer=carry_on
       />
     </Frame>
   </Palette>

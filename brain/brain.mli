@@ -27,3 +27,8 @@ val ask :
     [instructions] first, and calls [on_text] with each part of the answer as it
     is written: [Error] says why there is none, in a sentence. It waits, so it
     is called in a fiber; cancelling the fiber stops the answer. *)
+
+val carry_on : question:string -> answer:string -> unit
+(** Opens the question and its answer in Brain's window, as a new chat to carry
+    on, starting it if it is not running, and brings it to the front. It waits,
+    so it is called in a fiber. *)

@@ -85,6 +85,19 @@ let ready t =
 let said role text : string * Message.value =
   ("message", Message [ ("role", String role); ("text", String text) ])
 
+(* Brain's window, which carries on a conversation as a new chat. *)
+let window = "application/x-vnd.sente-brain"
+let carry_on_code = "BKcn"
+
+let carry_on ~question ~answer =
+  match
+    Program.send window ~what:carry_on_code
+      (said "user" question
+      :: (if String.equal answer "" then [] else [ said "assistant" answer ]))
+  with
+  | Ok () -> ignore (Program.activate window : bool)
+  | Error (`Undelivered _) -> ()
+
 let ask t ~instructions question ~on_text =
   Result.map
     (fun (_ : bool) -> ())
