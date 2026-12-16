@@ -3,6 +3,8 @@
 Finds programs, games and files on [Haiku](https://www.haiku-os.org) and
 [air/OS](https://airos.works).
 
+![Spotty on the desktop](https://raw.githubusercontent.com/sente-os/packages/main/registry/spotty/screenshot-1.png)
+
 Alt+Space, anywhere, or its icon in Deskbar's tray, shows a palette over every
 window. It shows what it opened lately, searches as you type, and Enter opens the
 one selected.
