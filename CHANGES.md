@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Its icon's shadow falls straight to the right, as the system's do.
+- Its icon's shadow falls straight to the right, as the system's do, and its
+  handle is longer. In the palette it is larger, and better placed in its
+  corner.
 - Spotty wears its icon when it is started from Deskbar's menu too.
 - Built on guitype 0.6.
 

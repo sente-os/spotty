@@ -331,14 +331,18 @@ let field ~em ~icon ~hint ~query ~on_query =
        ~children:
          (views
             [
+              (* A little below and right of the middle of the panel around it:
+                 the glass is heavier than its handle. *)
               sized ~em
                 ~width:(query_left em -. gap)
                 (Row.make ~spacing:(Const No_spacing)
+                   ~margin_left:(points ~em (gap /. 2.))
+                   ~margin_bottom:(points ~em (gap /. 2.))
                    ~children:
                      (views
                         [
                           glue ();
-                          Icon.make ~size:(Const 32.) ~source:icon ();
+                          Icon.make ~size:(Const 36.) ~source:icon ();
                           glue ();
                         ])
                    ());
