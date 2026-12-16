@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Its icon's shadow falls straight to the right, as the system's do.
+- Spotty wears its icon when it is started from Deskbar's menu too.
 - Built on guitype 0.6.
 
 ## 0.1.0 (2026-12-13)

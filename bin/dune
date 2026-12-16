@@ -9,6 +9,7 @@
   search
   eio
   eio_main
-  logs)
+  logs
+  unix)
  (preprocess
   (pps ppx_guitype)))

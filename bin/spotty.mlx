@@ -29,6 +29,10 @@ let program_folders =
     "/boot/home/config/non-packaged/apps/";
   ]
 
+(* The program's file, whose icon it wears: Deskbar starts it by a link in its
+   menu, which has none. *)
+let program = Unix.realpath Sys.executable_name
+
 (* A background program is a server, unless Deskbar's menu offers it, as it
    does one that lives in the tray. Spotty does not find itself. *)
 let is_program path =
@@ -38,7 +42,7 @@ let is_program path =
          (Filename.basename path))
   in
   List.exists (fun prefix -> String.starts_with ~prefix path) program_folders
-  && (not (String.equal path Sys.executable_name))
+  && (not (String.equal path program))
   && ((not (Haiku.App_file.is_background path)) || in_deskbar_menu ())
 
 (* The user's own files, as Spotlight offers them: not ~/config, whose
@@ -610,7 +614,7 @@ let spotty ~hidden () =
     on_dismiss=(fun () -> R.set show false)>
     <Frame width=(Exactly 44.)>
       <Results
-        icon=(Icon.File Sys.executable_name)
+        icon=(Icon.File program)
         hint="Search programs, games and files"
         query=(R.get query)
         on_query=(fun text ->
