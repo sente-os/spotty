@@ -19,6 +19,14 @@ type 'a item = {
   value : 'a;
 }
 
+type answer = {
+  icon : Icon.source;
+  text : string;
+  muted : bool;
+  note : string;
+  action : string;
+}
+
 type 'a row = Heading of string | Item of int * 'a item
 
 let rows items =
@@ -233,12 +241,12 @@ let canvas ~items ~selected ~on_select ~on_open ~on_reveal =
       | Down -> go 1
       | Enter -> chosen on_open
       | Command Enter -> Option.iter chosen on_reveal
-      | Command (Typed ('1' .. '9' as c)) ->
+      | Command (Char ('1' .. '9' as c)) ->
           Option.iter
             (fun item -> on_open item.value)
             (List.nth_opt (items ()) (Char.code c - Char.code '1'))
-      | Left | Right | Page_up | Page_down | Home | End | Backspace | Delete
-      | Typed _ | Command _ ->
+      | Left | Right | Page_up | Page_down | Home | End | Escape | Backspace
+      | Delete | Char _ | Command _ ->
           ())
     ()
 
@@ -323,14 +331,18 @@ let field ~em ~icon ~hint ~query ~on_query =
        ~children:
          (views
             [
+              (* A little below and right of the middle of the panel around it:
+                 the glass is heavier than its handle. *)
               sized ~em
                 ~width:(query_left em -. gap)
                 (Row.make ~spacing:(Const No_spacing)
+                   ~margin_left:(points ~em (gap /. 2.))
+                   ~margin_bottom:(points ~em (gap /. 2.))
                    ~children:
                      (views
                         [
                           glue ();
-                          Icon.make ~size:(Const 32.) ~source:icon ();
+                          Icon.make ~size:(Const 36.) ~source:icon ();
                           glue ();
                         ])
                    ());
@@ -344,13 +356,128 @@ let field ~em ~icon ~hint ~query ~on_query =
             ])
        ())
 
+(* An answer's text, a little larger than the plain font, as it is read
+   whole rather than glanced at as a row's name is. *)
+let answer_size em = Float.round (em *. 1.15)
+
+(* The text in lines no wider than [width]: each of its paragraphs on lines
+   of their own, broken between words. *)
+let wrap ~size ~width text =
+  let fits line = Drawing.text_width ~size line <= width in
+  let paragraph text =
+    let words =
+      List.filter
+        (fun word -> not (String.equal word ""))
+        (String.split_on_char ' ' text)
+    in
+    let lines, last =
+      List.fold_left
+        (fun (lines, line) word ->
+          match line with
+          | "" -> (lines, word)
+          | line ->
+              let longer = line ^ " " ^ word in
+              if fits longer then (lines, longer) else (line :: lines, word))
+        ([], "") words
+    in
+    List.rev (last :: lines)
+  in
+  List.concat_map paragraph (String.split_on_char '\n' (String.trim text))
+
+(* Where the answer's lines go, at a canvas's width. *)
+let answer_lines ~em ~width text =
+  wrap ~size:(answer_size em)
+    ~width:(Float.max (em *. 4.) (width -. text_left em -. margin em))
+    text
+
+let answer_height ~em lines =
+  Float.max (icon_size em)
+    (line (answer_size em) *. Float.of_int (List.length lines))
+  +. (gap em *. 3.)
+
+(* An answer in place of the items, laid out as a row is: its icon where a
+   row's is, and beside it the whole text, wrapped; Enter does what the bar
+   under it says. *)
+let answered ~em ~answer ~on_answer =
+  let get f default = Option.fold (R.get answer) ~none:default ~some:f in
+  let draw ({ width; em; _ } : Drawing.size) =
+    let size = answer_size em in
+    let lines = answer_lines ~em ~width (get (fun a -> a.text) "") in
+    let top = Float.round (gap em *. 1.5) in
+    let ink : Drawing.color =
+      if get (fun a -> a.muted) false then muted ~on:Panel Document_text
+      else Document_text
+    in
+    let icon = icon_size em in
+    Drawing.icon
+      (get (fun a -> a.icon) (File ""))
+      { left = margin em; top; right = margin em +. icon; bottom = top +. icon }
+    :: List.mapi
+         (fun i text ->
+           Drawing.text ink ~size
+             {
+               x = text_left em;
+               y = top +. (line size *. (Float.of_int i +. middle));
+             }
+             text)
+         lines
+  in
+  Row.make ~margin_left:(points ~em side) ~margin_right:(points ~em side)
+    ~margin_top:(points ~em list_top) ~margin_bottom:(points ~em list_bottom)
+    ~children:
+      (views
+         [
+           Scroll.make ~fitted:(Const true)
+             ~children:
+               (views
+                  [
+                    Canvas.make ~width:(Const 8.)
+                      ~height:
+                        (Derived
+                           (fun () ->
+                             let text = get (fun a -> a.text) "" in
+                             fun ({ em; width; _ } : Drawing.size) ->
+                               answer_height ~em (answer_lines ~em ~width text)
+                               /. em))
+                      ~draw:(Derived (fun () -> draw))
+                      ~on_key:(function
+                        | Enter -> on_answer ()
+                        | Up | Down | Left | Right | Page_up | Page_down | Home
+                        | End | Escape | Backspace | Delete | Char _ | Command _
+                          ->
+                            ())
+                      ();
+                  ])
+             ();
+         ])
+    ()
+
+(* Under the shape, where the keys are said: what Enter does, and who
+   answered. *)
+let note ~answer =
+  let draw size =
+    Option.fold (R.get answer) ~none:[] ~some:(fun a ->
+        draw_keys [ (a.action, "Enter"); (a.note, "") ] size)
+  in
+  Canvas.make ~width:(Const 8.)
+    ~height:(Const (fun ({ em; _ } : Drawing.size) -> keys_height em /. em))
+    ~draw:(Derived (fun () -> draw))
+    ()
+
 let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
-    ?on_reveal ?(empty = R.Const "") () =
+    ?on_reveal ?(empty = R.Const "") ?(answer = R.Const None)
+    ?(on_answer = ignore) () =
   R.untrack @@ fun () ->
   let em = Drawing.font_size () in
-  let found =
+  let answering =
+    R.create_memo ~equals:Bool.equal (fun () -> Option.is_some (R.get answer))
+  in
+  let listed =
     R.create_memo ~equals:Bool.equal (fun () ->
-        not (List.is_empty (R.get items)))
+        (not (R.get answering)) && not (List.is_empty (R.get items)))
+  in
+  let found =
+    R.create_memo ~equals:Bool.equal (fun () -> R.get listed || R.get answering)
   in
   let says = R.create_memo ~equals:String.equal (fun () -> R.get empty) in
   let silent () = (not (R.get found)) && not (String.equal (R.get says) "") in
@@ -383,7 +510,10 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
                  (views
                     [
                       field ~em ~icon ~hint ~query ~on_query;
-                      show (fun () -> R.get found) list;
+                      show (fun () -> R.get listed) list;
+                      show
+                        (fun () -> R.get answering)
+                        (fun () -> answered ~em ~answer ~on_answer);
                     ])
                ();
            ])
@@ -396,8 +526,9 @@ let make ~icon ~hint ~query ~on_query ~items ~selected ~on_select ~on_open
       (views
          [
            shape;
-           show (fun () -> R.get found) (fun () -> keys ~on_reveal);
+           show (fun () -> R.get listed) (fun () -> keys ~on_reveal);
            show silent (fun () -> nothing ~says);
+           show (fun () -> R.get answering) (fun () -> note ~answer);
            show alone (fun () -> sized ~em ~height:gap (Glue.make ()));
          ])
     ()

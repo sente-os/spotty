@@ -10,7 +10,14 @@
    already made. *)
 
 open Guitype
+module Haiku = Guitype_haiku
 module R = Reactive
+
+(* The log Spotty writes on, as [spotty]: Guitype.Log sends it to the system's
+   log. *)
+let src = Logs.Src.create "spotty" ~doc:"Spotty, the program"
+
+module L = (val Logs.src_log src : Logs.LOG)
 
 (* Where Deskbar's menu finds programs; a signature elsewhere is a server's,
    a command's or a build's. *)
@@ -22,6 +29,10 @@ let program_folders =
     "/boot/home/config/non-packaged/apps/";
   ]
 
+(* The program's file, whose icon it wears: Deskbar starts it by a link in its
+   menu, which has none. *)
+let program = Unix.realpath Sys.executable_name
+
 (* A background program is a server, unless Deskbar's menu offers it, as it
    does one that lives in the tray. Spotty does not find itself. *)
 let is_program path =
@@ -31,14 +42,14 @@ let is_program path =
          (Filename.basename path))
   in
   List.exists (fun prefix -> String.starts_with ~prefix path) program_folders
-  && (not (String.equal path Sys.executable_name))
+  && (not (String.equal path program))
   && ((not (Haiku.App_file.is_background path)) || in_deskbar_menu ())
 
 (* The user's own files, as Spotlight offers them: not ~/config, whose
    settings, caches and packages' files would crowd them out, nor what is
    hidden, or in a hidden folder, nor what the user leaves out, as
    Spotlight's privacy list: a folder and all in it. *)
-let home = "/boot/home"
+let home = Files.folder Home
 
 let is_users_file ~excluded path =
   let within folder =
@@ -61,9 +72,7 @@ let in_home folder =
   else folder
 
 let settings_file =
-  Filename.concat
-    (Filename.concat (Haiku.Folder.find Settings) "Spotty")
-    "settings"
+  Filename.concat (Filename.concat (Files.folder Settings) "Spotty") "settings"
 
 (* What it searches for, each turned off on its own. *)
 type kind = Programs | Games | Folders | Documents
@@ -89,6 +98,7 @@ type settings = {
   excluded : string list;  (** folders whose files it leaves out *)
   remembers : bool;  (** whether it shows what it opened lately *)
   recent : string list;  (** what that is, newest first *)
+  asks : bool;  (** whether it offers to ask Boffin what is typed *)
 }
 
 let read_settings () =
@@ -113,6 +123,7 @@ let read_settings () =
     excluded = texts "excluded";
     remembers = is_on "remembers";
     recent = texts "recent";
+    asks = is_on "asks Boffin";
   }
 
 let searches kind settings =
@@ -120,7 +131,8 @@ let searches kind settings =
     (fun k -> String.equal (kind_name k) (kind_name kind))
     settings.kinds
 
-let write_settings ({ excluded; remembers; recent; kinds = _ } as settings) =
+let write_settings
+    ({ excluded; remembers; recent; asks; kinds = _ } as settings) =
   (match Sys.mkdir (Filename.dirname settings_file) 0o755 with
   | () -> ()
   | exception Sys_error _ -> ());
@@ -130,7 +142,10 @@ let write_settings ({ excluded; remembers; recent; kinds = _ } as settings) =
     Haiku.Message.write settings_file
       (List.concat
          [
-           [ ("remembers", Haiku.Message.Bool remembers) ];
+           [
+             ("remembers", Haiku.Message.Bool remembers);
+             ("asks Boffin", Bool asks);
+           ];
            List.map on kinds;
            texts "excluded" excluded;
            texts "recent" recent;
@@ -138,13 +153,13 @@ let write_settings ({ excluded; remembers; recent; kinds = _ } as settings) =
   with
   | Ok () -> ()
   | Error e ->
-      prerr_endline
-        ("Spotty could not keep its settings: " ^ Haiku.error_to_string e)
+      L.warn (fun m ->
+          m "the settings were not kept: %s" (Haiku.error_to_string e))
 
 (* Its settings, a window of its own as the palette has no menu: whether it
    shows what it opened lately, what it searches for, and the folders whose files it leaves out,
    added with the folder panel. *)
-let settings_window ~settings ~change ~close =
+let settings_window ~settings ~change ~close ~boffin =
   let excluded = R.Derived (fun () -> (R.get settings).excluded) in
   let set_excluded excluded = change { (R.get settings) with excluded } in
   (* Turned off, it forgets what it remembered. *)
@@ -201,11 +216,19 @@ let settings_window ~settings ~change ~close =
     title="Spotty settings"
     size=(30., 0.)
     resizable=false
-    shortcuts=[ (Window.Escape, close) ]
+    shortcuts=[ (Key.Escape, close) ]
     on_close=close>
     <Checkbox checked=(R.get settings).remembers on_toggle=set_remembers>
       "Show recently opened items"
     </Checkbox>
+    <Show when_=boffin>
+      (fun () ->
+        <Checkbox
+          checked=(R.get settings).asks
+          on_toggle=(fun asks -> change { (R.get settings) with asks })>
+          "Offer to ask Boffin"
+        </Checkbox>)
+    </Show>
     <Column spacing=Small>
       <Label>"Search for:"</Label>
       <Row>
@@ -293,6 +316,40 @@ let row found : _ Results.item =
 let path_of = function
   | Program path | Game path | Folder path | File path -> path
 
+(* What a row offers: something found, or to ask Boffin what was typed, as
+   Alfred's and Raycast's last rows offer to ask. *)
+type offer = Found of found | Ask of string
+
+(* Boffin's window wears the Boffin Kit's icon. *)
+let boffin_icon : Icon.source = File "/boot/system/apps/Boffin"
+
+let offer_row = function
+  | Found found -> { (row found) with value = Found found }
+  | Ask question ->
+      {
+        Results.icon = boffin_icon;
+        name = "Ask Boffin";
+        detail = "\u{201c}" ^ question ^ "\u{201d}";
+        group = "Boffin";
+        value = Ask question;
+      }
+
+let same a b =
+  match (a, b) with
+  | Found a, Found b -> String.equal (path_of a) (path_of b)
+  | Ask a, Ask b -> String.equal a b
+  | (Found _ | Ask _), _ -> false
+
+(* What the fiber that speaks to Boffin is asked to do. *)
+type asked =
+  | Readiness
+  | Question of string * unit Eio.Promise.t * Buffer.t
+  | Carry_on of string * string
+
+(* A launcher's answer is read at a glance, and shown as plain text. *)
+let instructions =
+  "Answer briefly, in a few sentences at most, in plain text, without Markdown."
+
 let is_folder path =
   match Sys.is_directory path with is -> is | exception Sys_error _ -> false
 
@@ -309,25 +366,35 @@ let spotty ~hidden () =
   let shown, show = R.create_signal (not hidden) in
   let settings_shown, show_settings = R.create_signal false in
   App.on_reopen (fun () -> R.update show not);
-  App.on_settings (fun () -> R.set show_settings true);
+  App.on_settings (fun () ->
+      R.set show_settings true;
+      Window.to_front settings_shown);
   App.on_quit (fun () ->
       (match Haiku.Deskbar.remove "Spotty" with
       | Ok () -> ()
-      | Error e -> prerr_endline (Haiku.error_to_string e));
+      | Error e ->
+          L.warn (fun m ->
+              m "the Deskbar item was not taken away: %s"
+                (Haiku.error_to_string e)));
       App.quit ());
   (match Haiku.Deskbar.add ~name:"Spotty" deskbar_item with
   | Ok () -> ()
   | Error e ->
-      prerr_endline
-        ("Spotty could not show itself in Deskbar: " ^ Haiku.error_to_string e));
+      L.warn (fun m ->
+          m "the Deskbar item was not added: %s" (Haiku.error_to_string e)));
   let settings, set_settings = R.create_signal (read_settings ()) in
   let change settings =
     R.set set_settings settings;
     write_settings settings
   in
+  (* Whether the Boffin Kit is installed and has a model, asked at each
+     summons: Spotty runs on as it is installed and uninstalled. *)
+  let boffin_ready, set_boffin_ready =
+    R.create_signal ~equals:Bool.equal false
+  in
   Window.while_ settings_shown (fun () ->
-      settings_window ~settings ~change ~close:(fun () ->
-          R.set show_settings false));
+      settings_window ~settings ~change ~boffin:(Boffin.installed ())
+        ~close:(fun () -> R.set show_settings false));
   let query, set_query = R.create_signal "" in
   (* Summoned again, it shows what was opened lately, not the last query. *)
   R.create_effect (fun () ->
@@ -385,6 +452,10 @@ let spotty ~hidden () =
     && ((folders && documents)
        || ((folders || documents) && Bool.equal folders (is_folder path)))
   in
+  let nothing_typed () = String.equal (String.trim (R.get query)) "" in
+  let asks () =
+    R.get boffin_ready && (R.get settings).asks && not (nothing_typed ())
+  in
   let searched =
     R.create_memo (fun () ->
         let query = R.get query in
@@ -406,7 +477,8 @@ let spotty ~hidden () =
           if searches kind (R.get settings) then list else []
         in
         let take n list = List.filteri (fun i _ -> i < n) list in
-        take rows
+        take
+          (if asks () then rows - 1 else rows)
           (List.concat
              [
                best
@@ -418,29 +490,117 @@ let spotty ~hidden () =
                take rows_a_group (List.map (fun path -> File path) documents);
              ]))
   in
-  let nothing_typed () = String.equal (String.trim (R.get query)) "" in
   let found =
     R.Derived
-      (fun () -> if nothing_typed () then R.get recent else R.get searched)
+      (fun () ->
+        if nothing_typed () then List.map (fun f -> Found f) (R.get recent)
+        else
+          List.map (fun f -> Found f) (R.get searched)
+          @ if asks () then [ Ask (String.trim (R.get query)) ] else [])
+  in
+  (* Boffin's answer to what was typed, in place of the rows, until the query
+     changes or the palette goes. *)
+  let boffin = Boffin.connect () in
+  let answer, set_answer = R.create_signal None in
+  let answered ~muted text =
+    R.set set_answer
+      (Some
+         {
+           Results.icon = boffin_icon;
+           text;
+           muted;
+           note = "Answered by Boffin, on this computer";
+           action = "Continue in Boffin";
+         })
+  in
+  let stop_asking = ref ignore in
+  (* What was asked last, and its answer as far as it is written. *)
+  let asking = ref None in
+  let stop () =
+    !stop_asking ();
+    stop_asking := ignore;
+    asking := None;
+    R.set set_answer None
+  in
+  (* Each asked in one fiber made with the palette: a fiber a key's handler
+     made would end with the handler. *)
+  let asked = Eio.Stream.create max_int in
+  let answer_each () =
+    match Eio.Stream.take asked with
+    | Readiness ->
+        (* Its service may still run once its package is gone. *)
+        R.set set_boffin_ready (Boffin.installed () && Boffin.ready boffin)
+    | Carry_on (question, answer) -> Boffin.carry_on ~question ~answer
+    | Question (question, stopped, written) -> (
+        let on_text text =
+          Buffer.add_string written text;
+          answered ~muted:false (Buffer.contents written)
+        in
+        match
+          Eio.Fiber.first
+            (fun () -> Some (Boffin.ask boffin ~instructions question ~on_text))
+            (fun () ->
+              Eio.Promise.await stopped;
+              None)
+        with
+        | None | Some (Ok ()) -> ()
+        | Some (Error why) -> answered ~muted:true (String.capitalize_ascii why)
+        )
+  in
+  App.fork (fun () ->
+      while true do
+        answer_each ()
+      done);
+  R.create_effect (fun () ->
+      if not (R.get shown) then R.untrack stop
+      else if (R.get settings).asks then Eio.Stream.add asked Readiness);
+  let ask question =
+    stop ();
+    answered ~muted:true "Thinking\u{2026}";
+    let stopped, resolver = Eio.Promise.create () in
+    let stop_this () = ignore (Eio.Promise.try_resolve resolver () : bool) in
+    stop_asking := stop_this;
+    let written = Buffer.create 256 in
+    asking := Some (question, written);
+    Eio.Stream.add asked (Question (question, stopped, written))
+  in
+  (* The question and its answer so far, carried on in Boffin's window. *)
+  let carry_on () =
+    match !asking with
+    | Some (question, written) ->
+        let answer = Buffer.contents written in
+        stop ();
+        R.set show false;
+        Eio.Stream.add asked (Carry_on (question, answer))
+    | None -> ()
   in
   (* Where it is, in Tracker, the item selected, as Spotlight's ⌘Enter. *)
-  let reveal found =
-    R.set show false;
-    match Haiku.Tracker.show (path_of found) with
-    | Ok () -> ()
-    | Error e -> prerr_endline (Haiku.error_to_string e)
+  let reveal = function
+    | Ask _ -> ()
+    | Found found -> (
+        R.set show false;
+        match Files.reveal (path_of found) with
+        | Ok () -> ()
+        | Error e ->
+            L.warn (fun m ->
+                m "a found item was not shown in Tracker: %s"
+                  (Files.error_to_string e)))
   in
-  let start found =
-    R.set show false;
-    match Program.start (path_of found) with
-    | Ok () ->
-        let now = R.get settings in
-        if now.remembers then
-          change { now with recent = Recent.add (path_of found) now.recent }
-    | Error e -> prerr_endline (Program.error_to_string e)
+  let start = function
+    | Ask question -> ask question
+    | Found found -> (
+        R.set show false;
+        match Program.start (path_of found) with
+        | Ok () ->
+            let now = R.get settings in
+            if now.remembers then
+              change { now with recent = Recent.add (path_of found) now.recent }
+        | Error e ->
+            L.warn (fun m ->
+                m "a found item was not opened: %s" (Program.error_to_string e))
+        )
   in
   (* The first, until the arrow keys choose one that is still found. *)
-  let same a b = String.equal (path_of a) (path_of b) in
   let selected =
     R.create_memo (fun () ->
         let found = R.get found in
@@ -454,28 +614,33 @@ let spotty ~hidden () =
     on_dismiss=(fun () -> R.set show false)>
     <Frame width=(Exactly 44.)>
       <Results
-        icon=(Icon.File Sys.executable_name)
+        icon=(Icon.File program)
         hint="Search programs, games and files"
         query=(R.get query)
         on_query=(fun text ->
+                   stop ();
                    R.set set_query text;
                    R.set select None)
         items=(if nothing_typed () then
                  List.map
-                   (fun found -> { (row found) with Results.group = "Recent" })
+                   (fun offer ->
+                     { (offer_row offer) with Results.group = "Recent" })
                    (R.get found)
-               else List.map row (R.get found))
+               else List.map offer_row (R.get found))
         selected=(fun found ->
                    Option.fold (R.get selected) ~none:false ~some:(same found))
         on_select=(fun found -> R.set select (Some found))
         on_open=start
         on_reveal=reveal
         empty=(if nothing_typed () then "" else "No results")
+        answer=(R.get answer)
+        on_answer=carry_on
       />
     </Frame>
   </Palette>
 
 let () =
+  Log.setup ();
   (* Started at login with --hidden, it waits for a summons; started by
      one, it shows. *)
   let hidden = Array.exists (String.equal "--hidden") Sys.argv in
@@ -484,7 +649,7 @@ let () =
     ~about:
       {
         name = "Spotty";
-        version = "0.1.0";
+        version = "0.2.0";
         description =
           "Finds programs, games and files as you type, from Alt+Space \
            anywhere.";

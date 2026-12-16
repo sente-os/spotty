@@ -54,15 +54,67 @@ let results_open_and_reveal () =
       Headless.key t Down;
       Headless.key t Enter;
       said t "opened Album";
-      Headless.key t (Command (Typed '1'));
+      Headless.key t (Command (Char '1'));
       said t "opened Alarm";
-      Headless.key t (Command (Typed '9'));
+      Headless.key t (Command (Char '9'));
       said t "opened Alarm";
       Headless.edit t "Nothing";
       Headless.press t "No results";
       said t "opened Alarm";
       Headless.close t "";
       said t "dismissed")
+    ()
+
+let an_answer_takes_the_rows'_place () =
+  let answer, set_answer = R.create_signal None in
+  let went_on = ref false in
+  let app () =
+    let item name : _ Results.item =
+      { icon = Type "text/plain"; name; detail = ""; group = ""; value = name }
+    in
+    <Palette shown=true on_dismiss=ignore>
+      <Results
+        icon=(Icon.Type "text/plain")
+        hint="Find"
+        query="day"
+        on_query=ignore
+        items=[ item "Ask Boffin" ]
+        selected=(fun _ -> false)
+        on_select=ignore
+        on_open=ignore
+        answer=(R.get answer)
+        on_answer=(fun () -> went_on := true)
+      />
+    </Palette>
+  in
+  let shows t text =
+    let screen = Headless.screen t in
+    let n = String.length text in
+    let rec from i =
+      i + n <= String.length screen
+      && (String.equal (String.sub screen i n) text || from (i + 1))
+    in
+    from 0
+  in
+  headless app
+    (fun t ->
+      Alcotest.(check bool) "the row" true (shows t "Ask Boffin");
+      R.set set_answer
+        (Some
+           {
+             Results.icon = Type "text/plain";
+             text = "Tuesday.";
+             muted = false;
+             note = "Answered here";
+             action = "Go on";
+           });
+      Headless.settle t;
+      Alcotest.(check bool) "the answer" true (shows t "Tuesday.");
+      Alcotest.(check bool) "no row" false (shows t "Ask Boffin");
+      Alcotest.(check bool) "who answered" true (shows t "Answered here");
+      Alcotest.(check bool) "what Enter does" true (shows t "Go on");
+      Headless.key t Enter;
+      Alcotest.(check bool) "Enter goes on" true !went_on)
     ()
 
 let () =
@@ -72,5 +124,7 @@ let () =
         [
           Alcotest.test_case "results open and reveal" `Quick
             results_open_and_reveal;
+          Alcotest.test_case "an answer takes the rows' place" `Quick
+            an_answer_takes_the_rows'_place;
         ] );
     ]

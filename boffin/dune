@@ -1,0 +1,3 @@
+(library
+ (name boffin)
+ (libraries guitype eio))

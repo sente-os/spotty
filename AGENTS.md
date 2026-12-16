@@ -21,7 +21,7 @@ results/  what the palette shows
 bin/      the program
 test/     tests
 package/  its package's build, icons and file types, and, in C++, the key that
-          summons it and its Deskbar item; sente-os/packages builds it on Haiku
+          summons it and its Deskbar item; sente-os/packages builds it, on Linux
 ```
 
 ## Rules
