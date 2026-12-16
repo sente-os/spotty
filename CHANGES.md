@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Its icon's shadow falls straight to the right, as the system's do.
 - Built on guitype 0.6.
 
 ## 0.1.0 (2026-12-13)
