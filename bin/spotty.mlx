@@ -649,7 +649,7 @@ let () =
     ~about:
       {
         name = "Spotty";
-        version = "0.1.0";
+        version = "0.2.0";
         description =
           "Finds programs, games and files as you type, from Alt+Space \
            anywhere.";

@@ -1,12 +1,21 @@
 # Changes
 
-## Unreleased
+## 0.2.0 (2026-12-16)
+
+It asks Boffin what you type, and wears a better icon.
+
+### New
+
+- What is typed can be asked of Boffin, where that is installed, and its
+  answer is shown and carried on in Boffin's window.
+- Spotty needs no libcurl.
+
+### Fixed
 
 - Its icon's shadow falls straight to the right, as the system's do, and its
   handle is longer. In the palette it is larger, and better placed in its
   corner.
 - Spotty wears its icon when it is started from Deskbar's menu too.
-- Built on guitype 0.6.
 
 ## 0.1.0 (2026-12-13)
 
