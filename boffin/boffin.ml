@@ -11,7 +11,14 @@ let text_code = "BKtx"
 let done_code = "BKdn"
 let failed_code = "BKfl"
 let ready_code = "BKrd"
-let installed () = Program.installed signature
+
+type programs = {
+  installed : string -> bool;
+  send : string -> name:string -> Message.t -> (unit, Program.delivery) result;
+  activate : string -> bool;
+}
+
+let installed programs = programs.installed signature
 
 (* What a request waits for: an answer's parts, and how it ends. *)
 type waiting = {
@@ -19,7 +26,11 @@ type waiting = {
   finish : (bool, string) result Eio.Promise.u;
 }
 
-type t = { waiting : (string, waiting) Hashtbl.t; mutable last : int }
+type t = {
+  programs : programs;
+  waiting : (string, waiting) Hashtbl.t;
+  mutable last : int;
+}
 
 let field name fields = Message.find name fields
 
@@ -47,8 +58,8 @@ let hear t ~what fields =
             | _ -> finish (Error "Boffin did not say why.")))
   | _ -> ()
 
-let connect () =
-  let t = { waiting = Hashtbl.create 4; last = 0 } in
+let connect programs =
+  let t = { programs; waiting = Hashtbl.create 4; last = 0 } in
   Program.on_message ~from:signature (fun _sender ~name fields ->
       hear t ~what:name fields);
   t
@@ -64,7 +75,8 @@ let request t ~what fields ~on_text =
     ~finally:(fun () -> Hashtbl.remove t.waiting id)
     (fun () ->
       match
-        Program.send signature ~name:what (("id", Message.String id) :: fields)
+        t.programs.send signature ~name:what
+          (("id", Message.String id) :: fields)
       with
       | Error e -> Error (Program.delivery_to_string e)
       | Ok () -> (
@@ -72,7 +84,8 @@ let request t ~what fields ~on_text =
           with Eio.Cancel.Cancelled _ as cancelled ->
             Eio.Cancel.protect (fun () ->
                 match
-                  Program.send signature ~name:stop_code [ ("id", String id) ]
+                  t.programs.send signature ~name:stop_code
+                    [ ("id", String id) ]
                 with
                 | Ok () | Error (`Undelivered _) -> ());
             raise cancelled))
@@ -89,13 +102,13 @@ let said role text : string * Message.value =
 let window = "application/x-vnd.sente-boffin"
 let carry_on_code = "BKcn"
 
-let carry_on ~question ~answer =
+let carry_on programs ~question ~answer =
   match
-    Program.send window ~name:carry_on_code
+    programs.send window ~name:carry_on_code
       (said "user" question
       :: (if String.equal answer "" then [] else [ said "assistant" answer ]))
   with
-  | Ok () -> ignore (Program.activate window : bool)
+  | Ok () -> ignore (programs.activate window : bool)
   | Error (`Undelivered _) -> ()
 
 let ask t ~instructions question ~on_text =

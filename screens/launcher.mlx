@@ -3,7 +3,8 @@
    Haiku into a summons of the one running. What it offers is what the
    volumes' indexes answer as it is typed, followed live as Tracker's Find
    follows a query: programs by their signature, games by the title Games
-   gives their files, and the home folder's files by name. Each is opened
+   gives their files, bookmarks and the web pages visited by the address each
+   keeps, a map's favorites by where they are, and the home folder's files by name. Each is opened
    as Tracker opens a file, so a game goes to Games, the program that owns
    its type. It runs from the first summons, the
    palette dismissed between them, so a summons only shows a window
@@ -19,39 +20,70 @@ let src = Logs.Src.create "spotty" ~doc:"Spotty, the program"
 
 module L = (val Logs.src_log src : Logs.LOG)
 
+(* Haiku's preferences: its settings. *)
+let preferences = "/boot/system/preferences/"
+
 (* Where Deskbar's menu finds programs; a signature elsewhere is a server's,
    a command's or a build's. *)
 let program_folders =
   [
     "/boot/system/apps/";
-    "/boot/system/preferences/";
+    preferences;
     "/boot/home/config/apps/";
     "/boot/home/config/non-packaged/apps/";
   ]
 
-(* The program's file, whose icon it wears: Deskbar starts it by a link in its
-   menu, which has none. *)
-let program = Unix.realpath Sys.executable_name
+(* The preferences are found as settings, and each by the
+   words a person reaches for, which its name may not hold, as GNOME's
+   panels' keywords. *)
+let panel_words = function
+  | "Appearance" ->
+      [ "colours"; "colors"; "fonts"; "look"; "theme"; "scroll bars" ]
+  | "Backgrounds" -> [ "wallpaper"; "desktop picture" ]
+  | "DataTranslations" -> [ "formats"; "translators"; "images" ]
+  | "Deskbar" -> [ "taskbar"; "tray"; "clock"; "menu" ]
+  | "E-mail" -> [ "mail"; "accounts" ]
+  | "FileTypes" -> [ "file types"; "open with"; "extensions" ]
+  | "Input" -> [ "mouse"; "keyboard"; "touchpad"; "trackpad"; "pointer" ]
+  | "Keymap" -> [ "keyboard"; "layout"; "language" ]
+  | "Locale" -> [ "language"; "region"; "country"; "date format"; "currency" ]
+  | "Media" -> [ "sound"; "audio"; "video"; "speakers"; "volume"; "microphone" ]
+  | "Network" -> [ "internet"; "ethernet"; "wifi"; "wireless"; "dns"; "proxy" ]
+  | "Notifications" -> [ "alerts" ]
+  | "Printers" -> [ "print"; "printing" ]
+  | "Repositories" -> [ "packages"; "software"; "sources" ]
+  | "Screen" -> [ "display"; "monitor"; "resolution"; "refresh rate"; "scale" ]
+  | "ScreenSaver" -> [ "lock"; "password" ]
+  | "Shortcuts" -> [ "keyboard shortcuts"; "hotkeys"; "keys" ]
+  | "Sounds" -> [ "sound effects"; "beep"; "alerts" ]
+  | "Time" -> [ "clock"; "date"; "time zone" ]
+  | "Tracker" -> [ "files"; "folders"; "trash"; "desktop" ]
+  | "VirtualMemory" -> [ "swap"; "memory" ]
+  | "WiFi" -> [ "wireless"; "network"; "internet" ]
+  | _ -> []
+
+let program_words path =
+  if String.starts_with ~prefix:preferences path then
+    "settings" :: "preferences" :: panel_words (Filename.basename path)
+  else []
 
 (* A background program is a server, unless Deskbar's menu offers it, as it
    does one that lives in the tray. Spotty does not find itself. *)
-let is_program path =
+let is_program { Computer.program; files; _ } path =
   let in_deskbar_menu () =
-    Sys.file_exists
+    files.exists
       (Filename.concat "/boot/system/data/deskbar/menu/Applications"
          (Filename.basename path))
   in
   List.exists (fun prefix -> String.starts_with ~prefix path) program_folders
   && (not (String.equal path program))
-  && ((not (Haiku.App_file.is_background path)) || in_deskbar_menu ())
+  && ((not (files.is_background path)) || in_deskbar_menu ())
 
 (* The user's own files, as Spotlight offers them: not ~/config, whose
    settings, caches and packages' files would crowd them out, nor what is
    hidden, or in a hidden folder, nor what the user leaves out, as
    Spotlight's privacy list: a folder and all in it. *)
-let home = Files.folder Home
-
-let is_users_file ~excluded path =
+let is_users_file ~home ~excluded path =
   let within folder =
     String.equal path folder || String.starts_with ~prefix:(folder ^ "/") path
   in
@@ -63,7 +95,7 @@ let is_users_file ~excluded path =
   && (not (hidden ()))
   && not (List.exists within excluded)
 
-let in_home folder =
+let in_home ~home folder =
   if String.equal folder home then "~"
   else if String.starts_with ~prefix:(home ^ "/") folder then
     "~"
@@ -71,17 +103,34 @@ let in_home folder =
         (String.length folder - String.length home)
   else folder
 
-let settings_file =
-  Filename.concat (Filename.concat (Files.folder Settings) "Spotty") "settings"
+(* A browser's bookmark, which the system draws, and a page visited, a file
+   like it. A person's file and a download keep an address too, and are no
+   pages. *)
+let bookmark = "application/x-vnd.be-bookmark"
+let visited_page = "application/x-vnd.sente-visited-page"
+
+(* A favorite of Maps', drawn as Maps is. *)
+let place = "application/x-vnd.sente-place"
+let maps = "/boot/system/apps/Maps"
+
+let is_of_type (files : Computer.files) file_type path =
+  match files.type_of path with
+  | Some its -> String.equal (String.lowercase_ascii its) file_type
+  | None -> false
+
+let is_page files path =
+  is_of_type files bookmark path || is_of_type files visited_page path
 
 (* What it searches for, each turned off on its own. *)
-type kind = Programs | Games | Folders | Documents
+type kind = Programs | Games | Pages | Places | Folders | Documents
 
-let kinds = [ Programs; Games; Folders; Documents ]
+let kinds = [ Programs; Games; Pages; Places; Folders; Documents ]
 
 let kind_name = function
   | Programs -> "Programs"
   | Games -> "Games"
+  | Pages -> "Web pages"
+  | Places -> "Places"
   | Folders -> "Folders"
   | Documents -> "Documents"
 
@@ -90,6 +139,8 @@ let kind_name = function
 let kind_icon : kind -> Icon.source = function
   | Programs -> Type "application/x-vnd.be-elfexecutable"
   | Games -> File "/boot/system/data/Spotty/Games"
+  | Pages -> Type bookmark
+  | Places -> File maps
   | Folders -> Type "application/x-vnd.be-directory"
   | Documents -> Type "text/plain"
 
@@ -101,11 +152,9 @@ type settings = {
   asks : bool;  (** whether it offers to ask Boffin what is typed *)
 }
 
-let read_settings () =
+let read_settings (kept : Computer.settings) =
   let message =
-    match Haiku.Message.read settings_file with
-    | Ok message -> message
-    | Error _ -> []
+    match kept.read () with Ok message -> message | Error _ -> []
   in
   let texts name =
     List.filter_map
@@ -131,15 +180,12 @@ let searches kind settings =
     (fun k -> String.equal (kind_name k) (kind_name kind))
     settings.kinds
 
-let write_settings
+let write_settings (kept : Computer.settings)
     ({ excluded; remembers; recent; asks; kinds = _ } as settings) =
-  (match Sys.mkdir (Filename.dirname settings_file) 0o755 with
-  | () -> ()
-  | exception Sys_error _ -> ());
   let texts name = List.map (fun text -> (name, Haiku.Message.String text)) in
   let on kind = (kind_name kind, Haiku.Message.Bool (searches kind settings)) in
   match
-    Haiku.Message.write settings_file
+    kept.write
       (List.concat
          [
            [
@@ -159,7 +205,7 @@ let write_settings
 (* Its settings, a window of its own as the palette has no menu: whether it
    shows what it opened lately, what it searches for, and the folders whose files it leaves out,
    added with the folder panel. *)
-let settings_window ~settings ~change ~close ~boffin =
+let settings_window ~(files : Computer.files) ~settings ~change ~close ~boffin =
   let excluded = R.Derived (fun () -> (R.get settings).excluded) in
   let set_excluded excluded = change { (R.get settings) with excluded } in
   (* Turned off, it forgets what it remembered. *)
@@ -194,7 +240,11 @@ let settings_window ~settings ~change ~close ~boffin =
     List.map
       (fun folder ->
         Sidebar.Entry
-          { icon = File folder; text = in_home folder; value = folder })
+          {
+            icon = File folder;
+            text = in_home ~home:files.home folder;
+            value = folder;
+          })
       (R.get excluded)
   in
   let add () =
@@ -232,8 +282,15 @@ let settings_window ~settings ~change ~close ~boffin =
     <Column spacing=Small>
       <Label>"Search for:"</Label>
       <Row>
-        <Column spacing=Small>(searched Programs) (searched Games)</Column>
-        <Column spacing=Small>(searched Folders) (searched Documents)</Column>
+        <Column spacing=Small>
+          (searched Programs) (searched Games) (searched Pages)
+        </Column>
+        <Column spacing=Small>
+          (searched Folders)
+          (searched Documents)
+          <Show when_=(files.exists maps)>(fun () -> searched Places)</Show>
+          <Glue />
+        </Column>
       </Row>
     </Column>
     <Column spacing=Small>
@@ -267,54 +324,53 @@ let shortest_file_query = 2
 type found =
   | Program of string
   | Game of string
+  | Page of string
+  | Place of string
   | Folder of string
   | File of string
 
-let text path attribute =
-  match Haiku.Attribute.read ~name:attribute path with
+let text (files : Computer.files) path attribute =
+  match files.attribute ~name:attribute path with
   | Some (String text) -> text
   | Some (Int32 _ | Int64 _ | Time _) | None -> ""
 
-let name_of = function
-  | Program path | Folder path | File path -> Filename.basename path
-  | Game path -> text path "Game:Title"
+let name_of files = function
+  | Program path | Place path | Folder path | File path ->
+      Filename.basename path
+  | Page path -> (
+      match text files path "META:title" with
+      | "" -> Filename.basename path
+      | title -> title)
+  | Game path -> text files path "Game:Title"
 
 (* Spotlight's groups, in its order. *)
 let group = function
   | Program _ -> "Programs"
   | Game _ -> "Games"
+  | Page _ -> "Web pages"
+  | Place _ -> "Places"
   | Folder _ -> "Folders"
   | File _ -> "Documents"
 
-let row found : _ Results.item =
-  let name = name_of found and group = group found in
-  match found with
-  | Program path ->
-      {
-        icon = File path;
-        name;
-        detail = Filename.dirname path;
-        group;
-        value = found;
-      }
-  | Game path ->
-      let detail =
-        match text path "Game:Console" with
-        | "" -> "Native game"
-        | console -> console
-      in
-      { icon = File path; name; detail; group; value = found }
-  | Folder path | File path ->
-      {
-        icon = File path;
-        name;
-        detail = in_home (Filename.dirname path);
-        group;
-        value = found;
-      }
+let detail (files : Computer.files) = function
+  | Program path -> Filename.dirname path
+  | Game path -> (
+      match text files path "Game:Console" with
+      | "" -> "Native game"
+      | console -> console)
+  | Page path -> text files path "META:url"
+  | Place path -> text files path "Place:Where"
+  | Folder path | File path -> in_home ~home:files.home (Filename.dirname path)
 
 let path_of = function
-  | Program path | Game path | Folder path | File path -> path
+  | Program path | Game path | Page path | Place path | Folder path | File path
+    ->
+      path
+
+let icon : found -> Icon.source = function
+  | Page _ -> Type bookmark
+  | Place _ -> File maps
+  | (Program _ | Game _ | Folder _ | File _) as found -> File (path_of found)
 
 (* What a row offers: something found, or to ask Boffin what was typed, as
    Alfred's and Raycast's last rows offer to ask. *)
@@ -323,16 +379,18 @@ type offer = Found of found | Ask of string
 (* Boffin's window wears the Boffin Kit's icon. *)
 let boffin_icon : Icon.source = File "/boot/system/apps/Boffin"
 
-let offer_row = function
-  | Found found -> { (row found) with value = Found found }
-  | Ask question ->
-      {
-        Results.icon = boffin_icon;
-        name = "Ask Boffin";
-        detail = "\u{201c}" ^ question ^ "\u{201d}";
-        group = "Boffin";
-        value = Ask question;
-      }
+let item files ~is_recent offer =
+  let picture, name, detail, group =
+    match offer with
+    | Found found ->
+        ( icon found,
+          name_of files found,
+          detail files found,
+          if is_recent then "Recent" else group found )
+    | Ask question ->
+        (boffin_icon, "Ask Boffin", "\u{201c}" ^ question ^ "\u{201d}", "Boffin")
+  in
+  Search_panel.item ~picture:(Icon picture) ~name ~detail ~group offer
 
 let same a b =
   match (a, b) with
@@ -350,42 +408,39 @@ type asked =
 let instructions =
   "Answer briefly, in a few sentences at most, in plain text, without Markdown."
 
-let is_folder path =
-  match Sys.is_directory path with is -> is | exception Sys_error _ -> false
+let is_game files path = not (String.equal (text files path "Game:Title") "")
 
-let kind_of path =
-  if is_program path then Program path
-  else if not (String.equal (text path "Game:Title") "") then Game path
-  else if is_folder path then Folder path
+let kind_of ({ Computer.files; _ } as computer) path =
+  if is_program computer path then Program path
+  else if is_game files path then Game path
+  else if is_page files path then Page path
+  else if is_of_type files place path then Place path
+  else if files.is_folder path then Folder path
   else File path
 
-(* Its item in Deskbar's tray, an add-on its package installs. *)
-let deskbar_item = "/boot/system/data/Spotty/Deskbar item"
-
-let spotty ~hidden () =
+let make ~hidden ~mono_clock
+    ({ Computer.files; programs = others; asked = app; _ } as computer) () =
+  let home = files.home in
   let shown, show = R.create_signal (not hidden) in
   let settings_shown, show_settings = R.create_signal false in
-  App.on_reopen (fun () -> R.update show not);
-  App.on_settings (fun () ->
+  app.on_summons (fun () -> R.update show not);
+  app.on_settings (fun () ->
       R.set show_settings true;
       Window.to_front settings_shown);
-  App.on_quit (fun () ->
-      (match Haiku.Deskbar.remove "Spotty" with
+  app.on_quit (fun () ->
+      (match computer.deskbar.remove () with
       | Ok () -> ()
       | Error e ->
           L.warn (fun m ->
               m "the Deskbar item was not taken away: %s"
                 (Haiku.error_to_string e)));
-      App.quit ());
-  (match Haiku.Deskbar.add ~name:"Spotty" deskbar_item with
-  | Ok () -> ()
-  | Error e ->
-      L.warn (fun m ->
-          m "the Deskbar item was not added: %s" (Haiku.error_to_string e)));
-  let settings, set_settings = R.create_signal (read_settings ()) in
+      app.quit ());
+  let settings, set_settings =
+    R.create_signal (read_settings computer.settings)
+  in
   let change settings =
     R.set set_settings settings;
-    write_settings settings
+    write_settings computer.settings settings
   in
   (* Whether the Boffin Kit is installed and has a model, asked at each
      summons: Spotty runs on as it is installed and uninstalled. *)
@@ -393,14 +448,13 @@ let spotty ~hidden () =
     R.create_signal ~equals:Bool.equal false
   in
   Window.while_ settings_shown (fun () ->
-      settings_window ~settings ~change ~boffin:(Boffin.installed ())
+      settings_window ~files ~settings ~change ~boffin:(Boffin.installed others)
         ~close:(fun () -> R.set show_settings false));
   let query, set_query = R.create_signal "" in
   (* Summoned again, it shows what was opened lately, not the last query. *)
   R.create_effect (fun () ->
       if (not (R.get shown)) && (R.get settings).remembers then
         R.set set_query "");
-  let selected, select = R.create_signal None in
   let holding attribute ~shortest =
     R.Derived
       (fun () ->
@@ -409,23 +463,79 @@ let spotty ~hidden () =
         else Some (Haiku.Query.holds ~attribute text))
   in
   let programs =
-    Haiku.Query.live
+    files.find
       ~volumes:[ "/boot"; "/boot/system"; "/boot/home/config" ]
       (Const (Some {|BEOS:APP_SIG=="*"|}))
   in
   (* Each program's flags read once, as programs come and go, not at each
      letter typed. *)
   let programs =
-    R.create_memo (fun () -> List.filter is_program (R.get programs))
+    R.create_memo (fun () -> List.filter (is_program computer) (R.get programs))
   in
-  let games =
-    Haiku.Query.live ~volumes:[ home ] (holding "Game:Title" ~shortest:1)
+  (* Deskbar drops the item when an update replaces the add-on, and Spotty
+     runs on, so it is added again as programs change: once they are still, as
+     Deskbar hears of the old file's end after the new one's start. *)
+  R.create_effect (fun () ->
+      ignore (R.get programs : string list);
+      App.fork (fun () ->
+          Eio.Time.Mono.sleep_span mono_clock Mtime.Span.(2 * s);
+          match computer.deskbar.add () with
+          | Ok () -> ()
+          | Error e ->
+              L.warn (fun m ->
+                  m "the Deskbar item was not added: %s"
+                    (Haiku.error_to_string e))));
+  let games = files.find ~volumes:[ home ] (holding "Game:Title" ~shortest:1) in
+  (* Bookmarks and the web pages visited, each a file named for its title and
+     keeping its address, whatever the browser. *)
+  let pages =
+    files.find ~volumes:[ home ] ~limit:200
+      (Derived
+         (fun () ->
+           let text = String.trim (R.get query) in
+           if
+             String.length text < shortest_file_query
+             || not (searches Pages (R.get settings))
+           then None
+           else
+             let holds attribute = Haiku.Query.holds ~attribute text in
+             Some
+               (Printf.sprintf {|(%s)||((%s)&&(META:url=="*"))|}
+                  (holds "META:url") (holds "name"))))
   in
-  let files =
-    Haiku.Query.live ~volumes:[ home ] ~limit:500
+  let places =
+    files.find ~volumes:[ home ] ~limit:200
+      (Derived
+         (fun () ->
+           let text = String.trim (R.get query) in
+           if
+             String.length text < shortest_file_query
+             || not (searches Places (R.get settings))
+           then None
+           else
+             let holds attribute = Haiku.Query.holds ~attribute text in
+             Some
+               (Printf.sprintf {|(%s)||((%s)&&(Place:Position=="*"))|}
+                  (holds "Place:Where") (holds "name"))))
+  in
+  let pages =
+    R.create_memo (fun () ->
+        Search.once
+          ~key:(fun path -> text files path "META:url")
+          (let bookmarks, visited =
+             List.partition
+               (is_of_type files bookmark)
+               (List.filter (is_page files) (R.get pages))
+           in
+           bookmarks @ visited))
+  in
+  let by_name =
+    files.find ~volumes:[ home ] ~limit:500
       (holding "name" ~shortest:shortest_file_query)
   in
-  let is_kept path = is_users_file ~excluded:(R.get settings).excluded path in
+  let is_kept path =
+    is_users_file ~home ~excluded:(R.get settings).excluded path
+  in
   (* Looked for at each summons, as what was opened may have gone since. *)
   let recent =
     R.create_memo (fun () ->
@@ -434,13 +544,13 @@ let spotty ~hidden () =
         else
           List.filter_map
             (fun path ->
-              let found = kind_of path in
+              let found = kind_of computer path in
               let offered =
                 match found with
-                | Program _ | Game _ -> true
+                | Program _ | Game _ | Page _ | Place _ -> true
                 | Folder _ | File _ -> is_kept path
               in
-              if offered && Sys.file_exists path then Some found else None)
+              if offered && files.exists path then Some found else None)
             recent
           |> List.filteri (fun i _ -> i < rows))
   in
@@ -450,7 +560,8 @@ let spotty ~hidden () =
     and documents = searches Documents settings in
     is_kept path
     && ((folders && documents)
-       || ((folders || documents) && Bool.equal folders (is_folder path)))
+       || ((folders || documents) && Bool.equal folders (files.is_folder path))
+       )
   in
   let nothing_typed () = String.equal (String.trim (R.get query)) "" in
   let asks () =
@@ -463,16 +574,33 @@ let spotty ~hidden () =
            what could be, then their own files. *)
         (* Each name read once: a game's and a package's are attributes. *)
         let named kind paths =
-          List.map (fun path -> (kind path, name_of (kind path))) paths
+          List.map (fun path -> (kind path, name_of files (kind path))) paths
         in
         let best group =
-          List.map fst (Search.find ~limit:rows_a_group ~query ~name:snd group)
+          List.map fst
+            (Search.find ~limit:rows_a_group ~query ~name:snd
+               ~words:(function
+                 | Program path, _ -> program_words path
+                 | Page path, _ ->
+                     Search.address_words (text files path "META:url")
+                 | Place path, _ -> [ text files path "Place:Where" ]
+                 | (Game _ | Folder _ | File _), _ -> [])
+               group)
         in
-        let files =
+        let matching =
           Search.find ~limit:(rows_a_group * 2) ~query ~name:Filename.basename
-            (List.filter is_searched (R.get files))
+            (List.filter is_searched (R.get by_name))
         in
-        let folders, documents = List.partition is_folder files in
+        let folders, documents = List.partition files.is_folder matching in
+        let documents =
+          List.filter
+            (fun path ->
+              not
+                (is_page files path
+                || is_of_type files place path
+                || is_game files path))
+            documents
+        in
         let offered kind list =
           if searches kind (R.get settings) then list else []
         in
@@ -486,6 +614,11 @@ let spotty ~hidden () =
                     (named (fun path -> Program path) (R.get programs)));
                best
                  (offered Games (named (fun path -> Game path) (R.get games)));
+               best (named (fun path -> Page path) (R.get pages));
+               best
+                 (named
+                    (fun path -> Place path)
+                    (List.filter (is_of_type files place) (R.get places)));
                take rows_a_group (List.map (fun path -> Folder path) folders);
                take rows_a_group (List.map (fun path -> File path) documents);
              ]))
@@ -500,19 +633,9 @@ let spotty ~hidden () =
   in
   (* Boffin's answer to what was typed, in place of the rows, until the query
      changes or the palette goes. *)
-  let boffin = Boffin.connect () in
+  let boffin = Boffin.connect others in
   let answer, set_answer = R.create_signal None in
-  let answered ~muted text =
-    R.set set_answer
-      (Some
-         {
-           Results.icon = boffin_icon;
-           text;
-           muted;
-           note = "Answered by Boffin, on this computer";
-           action = "Continue in Boffin";
-         })
-  in
+  let answered ~muted text = R.set set_answer (Some { Answer.text; muted }) in
   let stop_asking = ref ignore in
   (* What was asked last, and its answer as far as it is written. *)
   let asking = ref None in
@@ -529,8 +652,16 @@ let spotty ~hidden () =
     match Eio.Stream.take asked with
     | Readiness ->
         (* Its service may still run once its package is gone. *)
-        R.set set_boffin_ready (Boffin.installed () && Boffin.ready boffin)
-    | Carry_on (question, answer) -> Boffin.carry_on ~question ~answer
+        let soon = Eio.Time.Timeout.v mono_clock Mtime.Span.(5 * s) in
+        let is_ready () =
+          match
+            Eio.Time.Timeout.run soon (fun () -> Ok (Boffin.ready boffin))
+          with
+          | Ok ready -> ready
+          | Error `Timeout -> false
+        in
+        R.set set_boffin_ready (Boffin.installed others && is_ready ())
+    | Carry_on (question, answer) -> Boffin.carry_on others ~question ~answer
     | Question (question, stopped, written) -> (
         let on_text text =
           Buffer.add_string written text;
@@ -579,7 +710,7 @@ let spotty ~hidden () =
     | Ask _ -> ()
     | Found found -> (
         R.set show false;
-        match Files.reveal (path_of found) with
+        match computer.reveal (path_of found) with
         | Ok () -> ()
         | Error e ->
             L.warn (fun m ->
@@ -590,7 +721,7 @@ let spotty ~hidden () =
     | Ask question -> ask question
     | Found found -> (
         R.set show false;
-        match Program.start (path_of found) with
+        match computer.start (path_of found) with
         | Ok () ->
             let now = R.get settings in
             if now.remembers then
@@ -600,60 +731,42 @@ let spotty ~hidden () =
                 m "a found item was not opened: %s" (Program.error_to_string e))
         )
   in
-  (* The first, until the arrow keys choose one that is still found. *)
-  let selected =
-    R.create_memo (fun () ->
-        let found = R.get found in
-        match R.get selected with
-        | Some chosen when List.exists (same chosen) found -> Some chosen
-        | Some _ | None -> List.nth_opt found 0)
+  let answer_view = Answer.view ~icon:boffin_icon ~answer ~on_answer:carry_on in
+  let content () =
+    if Option.is_some (R.get answer) then Search_panel.Body answer_view
+    else
+      Items (List.map (item files ~is_recent:(nothing_typed ())) (R.get found))
   in
+  let radius = Search_panel.radius () in
   <Palette
     margin=No_spacing
+    radius
     shown=(R.get shown)
     on_dismiss=(fun () -> R.set show false)>
-    <Frame width=(Exactly 44.)>
-      <Results
-        icon=(Icon.File program)
-        hint="Search programs, games and files"
-        query=(R.get query)
-        on_query=(fun text ->
-                   stop ();
-                   R.set set_query text;
-                   R.set select None)
-        items=(if nothing_typed () then
-                 List.map
-                   (fun offer ->
-                     { (offer_row offer) with Results.group = "Recent" })
-                   (R.get found)
-               else List.map offer_row (R.get found))
-        selected=(fun found ->
-                   Option.fold (R.get selected) ~none:false ~some:(same found))
-        on_select=(fun found -> R.set select (Some found))
-        on_open=start
-        on_reveal=reveal
-        empty=(if nothing_typed () then "" else "No results")
-        answer=(R.get answer)
-        on_answer=carry_on
-      />
-    </Frame>
+    <Search_panel
+      picture=(Search_panel.Icon (File computer.program))
+      hint="Search programs, games, web pages and files"
+      query=(R.get query)
+      on_query=(fun text ->
+                 stop ();
+                 R.set set_query text)
+      content=(content ())
+      same
+      note=(if nothing_typed () || not (List.is_empty (R.get found)) then ""
+            else "No results")
+      detail_cut=Drawing.Middle
+      numbered=true
+      footer=(if Option.is_some (R.get answer) then
+                [
+                  ("Continue in Boffin", Some Key.Enter);
+                  ("Answered by Boffin, on this computer", None);
+                ]
+              else
+                [
+                  ("Open", Some Key.Enter);
+                  ("Show in Tracker", Some (Key.Command Enter));
+                ])
+      on_open=start
+      on_alternate=reveal
+    />
   </Palette>
-
-let () =
-  Log.setup ();
-  (* Started at login with --hidden, it waits for a summons; started by
-     one, it shows. *)
-  let hidden = Array.exists (String.equal "--hidden") Sys.argv in
-  Eio_main.run @@ fun _env ->
-  App.main ~id:"application/x-vnd.sente-spotty"
-    ~about:
-      {
-        name = "Spotty";
-        version = "0.2.0";
-        description =
-          "Finds programs, games and files as you type, from Alt+Space \
-           anywhere.";
-        maker = "Sente";
-        since = 2026;
-      }
-    (spotty ~hidden)

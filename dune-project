@@ -30,24 +30,26 @@
 (package
  (name spotty)
  (allow_empty)
- (synopsis "Programs, games and files found from Alt+Space, for Haiku and air/OS")
+ (synopsis "A desktop search and launcher for Haiku")
  (depends
   (ocaml
    (>= 5.5))
   (guitype
    (and
-    (>= 0.6.0)
-    (< 0.7.0)))
+    (>= 0.7.0)
+    (< 0.8.0)))
   (ppx_guitype
    (and
-    (>= 0.6.0)
-    (< 0.7.0)))
+    (>= 0.7.0)
+    (< 0.8.0)))
   (eio
    (>= 1.5))
   (eio_main
    (>= 1.5))
   (logs
    (>= 0.7.0))
+  (mtime
+   (>= 2.0.0))
   (mlx
    (>= 0.12))
   (alcotest

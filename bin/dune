@@ -1,15 +1,3 @@
 (executable
  (name spotty)
- (libraries
-  guitype
-  guitype.haiku
-  boffin
-  recent
-  results
-  search
-  eio
-  eio_main
-  logs
-  unix)
- (preprocess
-  (pps ppx_guitype)))
+ (libraries guitype guitype.haiku boffin spotty_screens eio eio_main unix))

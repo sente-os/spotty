@@ -1,5 +1,5 @@
 // What Haiku reads of Spotty: its signature, the one
-// bin/spotty.mlx starts with and the filter starts it by; one
+// bin/spotty.ml starts with and the filter starts it by; one
 // copy at a time, so a start summons the one running; and no Deskbar entry,
 // as its palette is its only window.
 
