@@ -4,8 +4,26 @@
  (libraries search recent alcotest))
 
 (test
- (name test_results)
- (modules test_results)
- (libraries results guitype eio eio_main alcotest)
+ (name test_answer)
+ (modules test_answer)
+ (libraries answer guitype eio eio_main alcotest)
+ (preprocess
+  (pps ppx_guitype)))
+
+; The palette, on a screen that is text.
+
+(test
+ (name test_screens)
+ (modules test_screens)
+ (libraries
+  spotty_screens
+  boffin
+  guitype
+  guitype.haiku
+  eio
+  eio_main
+  eio.mock
+  mtime
+  alcotest)
  (preprocess
   (pps ppx_guitype)))

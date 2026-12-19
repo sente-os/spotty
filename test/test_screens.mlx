@@ -1,0 +1,960 @@
+(* The palette on a computer that is not there, used as a person would. *)
+
+open Guitype
+module R = Reactive
+module Haiku = Guitype_haiku
+module Computer = Spotty_screens.Computer
+module Launcher = Spotty_screens.Launcher
+
+type file = {
+  path : string;
+  type_ : string option;
+  attributes : (string * string) list;
+  folder : bool;
+  background : bool;
+}
+
+let file ?type_ ?(attributes = []) path =
+  { path; type_; attributes; folder = false; background = false }
+
+let folder path = { (file path) with folder = true }
+
+let program ?(background = false) path =
+  {
+    (file path ~attributes:[ ("BEOS:APP_SIG", "application/x-vnd.a-program") ]) with
+    background;
+  }
+
+let home name = "/boot/home/" ^ name
+
+let game ?console name ~title =
+  let console = Option.map (fun console -> ("Game:Console", console)) console in
+  file
+    (home ("Games/" ^ name))
+    ~attributes:(("Game:Title", title) :: Option.to_list console)
+
+let page ?(type_ = "application/x-vnd.Be-bookmark") name ~title url =
+  file
+    (home ("pages/" ^ name))
+    ~type_
+    ~attributes:[ ("META:title", title); ("META:url", url) ]
+
+let place name where =
+  file
+    (home ("places/" ^ name))
+    ~type_:"application/x-vnd.sente-place"
+    ~attributes:[ ("Place:Where", where); ("Place:Position", "1,2") ]
+
+let spotty = "/boot/system/apps/Spotty"
+
+let within part text =
+  let n = String.length part in
+  let rec from i =
+    i + n <= String.length text
+    && (String.equal (String.sub text i n) part || from (i + 1))
+  in
+  from 0
+
+(* A live query's predicate, as the volumes would answer it: attributes that
+   hold a text, or are there, joined by || and &&. *)
+let matches predicate file =
+  let at = ref 0 in
+  let eat token =
+    let n = String.length token in
+    let is_next =
+      !at + n <= String.length predicate
+      && String.equal (String.sub predicate !at n) token
+    in
+    if is_next then at := !at + n;
+    is_next
+  in
+  let expect token =
+    if not (eat token) then
+      Alcotest.failf "no %s at %d of the query %s" token !at predicate
+  in
+  let next () =
+    if !at >= String.length predicate then
+      Alcotest.failf "the query %s ends too soon" predicate;
+    let c = predicate.[!at] in
+    incr at;
+    c
+  in
+  let rec either () =
+    let first = both () in
+    if eat "||" then
+      let second = either () in
+      first || second
+    else first
+  and both () =
+    let first = one () in
+    if eat "&&" then
+      let second = both () in
+      first && second
+    else first
+  and one () =
+    if eat "(" then (
+      let is = either () in
+      expect ")";
+      is)
+    else
+      let attribute = Buffer.create 16 and held = Buffer.create 16 in
+      while not (eat "==\"") do
+        Buffer.add_char attribute (next ())
+      done;
+      while not (eat "\"") do
+        match next () with
+        | '*' -> ()
+        | '[' ->
+            Buffer.add_char held (next ());
+            while not (eat "]") do
+              ignore (next () : char)
+            done
+        | '\\' -> Buffer.add_char held (next ())
+        | c -> Buffer.add_char held c
+      done;
+      let value =
+        match Buffer.contents attribute with
+        | "name" -> Some (Filename.basename file.path)
+        | attribute -> List.assoc_opt attribute file.attributes
+      in
+      Option.fold value ~none:false ~some:(fun value ->
+          within (Buffer.contents held) (String.lowercase_ascii value))
+  in
+  let is = either () in
+  if !at < String.length predicate then
+    Alcotest.failf "more at %d of the query %s" !at predicate;
+  is
+
+(* The system's packages and the person's are volumes of their own; what is
+   not packaged, in their midst, is not. *)
+let volume path =
+  let on volume = String.starts_with ~prefix:volume path in
+  if on "/boot/system" then "/boot/system"
+  else if on "/boot/home/config" && not (on "/boot/home/config/settings") then
+    "/boot/home/config"
+  else "/boot"
+
+type sent = { program : string; name : string; fields : Message.t }
+
+type computer = {
+  disk : file list R.accessor;
+  put : file list -> unit;  (** What is on the disk from now on. *)
+  mutable kept : Message.t option;
+  mutable keeps : bool;  (** Whether settings can be written. *)
+  mutable starts : bool;  (** Whether a file can be opened. *)
+  mutable boffin : bool;  (** Whether the Boffin Kit is installed. *)
+  mutable answers : bool;  (** Whether a message reaches it. *)
+  mutable sent : sent list;  (** What it was sent, newest first. *)
+  mutable done_ : string list;  (** What was done, newest first. *)
+  mutable summon : unit -> unit;
+  mutable ask_settings : unit -> unit;
+  mutable ask_quit : unit -> unit;
+}
+
+let computer disk =
+  let disk, set = R.create_signal disk in
+  {
+    disk;
+    put = R.set set;
+    kept = None;
+    keeps = true;
+    starts = true;
+    boffin = false;
+    answers = true;
+    sent = [];
+    done_ = [];
+    summon = ignore;
+    ask_settings = ignore;
+    ask_quit = ignore;
+  }
+
+let note c what = c.done_ <- what :: c.done_
+let service = "application/x-vnd.sente-boffin-server"
+
+let of_test c : Computer.t =
+  let does what =
+    note c what;
+    Ok ()
+  in
+  let look path f =
+    Option.bind
+      (List.find_opt
+         (fun file -> String.equal file.path path)
+         (R.untrack (fun () -> R.get c.disk)))
+      f
+  in
+  let is path f = Option.value (look path (fun file -> Some (f file))) in
+  {
+    program = spotty;
+    files =
+      {
+        home = "/boot/home";
+        find =
+          (fun ~volumes ?(limit = Int.max_int) predicate ->
+            let volumes = List.map volume volumes in
+            R.Derived
+              (fun () ->
+                match R.get predicate with
+                | None -> []
+                | Some predicate ->
+                    List.filter
+                      (fun file ->
+                        List.exists (String.equal (volume file.path)) volumes
+                        && matches predicate file)
+                      (R.get c.disk)
+                    |> List.filteri (fun i _ -> i < limit)
+                    |> List.map (fun file -> file.path)));
+        attribute =
+          (fun ~name path ->
+            look path (fun file ->
+                Option.map
+                  (fun text -> Haiku.Attribute.String text)
+                  (List.assoc_opt name file.attributes)));
+        type_of = (fun path -> look path (fun file -> file.type_));
+        is_background =
+          (fun path -> is path (fun f -> f.background) ~default:false);
+        exists = (fun path -> is path (fun _ -> true) ~default:false);
+        is_folder = (fun path -> is path (fun f -> f.folder) ~default:false);
+      };
+    settings =
+      {
+        read =
+          (fun () -> Option.to_result c.kept ~none:(`Storage "no such file"));
+        write =
+          (fun message ->
+            if c.keeps then Ok (c.kept <- Some message)
+            else Error (`Storage "the disk is full"));
+      };
+    deskbar =
+      {
+        add = (fun () -> does "add to Deskbar");
+        remove = (fun () -> does "remove from Deskbar");
+      };
+    programs =
+      {
+        installed = (fun id -> String.equal id service && c.boffin);
+        send =
+          (fun program ~name fields ->
+            if c.answers then (
+              c.sent <- { program; name; fields } :: c.sent;
+              Ok ())
+            else Error (`Undelivered "it has quit"));
+        activate =
+          (fun id ->
+            note c ("activate " ^ id);
+            true);
+      };
+    start =
+      (fun path ->
+        if c.starts then does ("open " ^ path) else Error (`Launch "no"));
+    reveal = (fun path -> does ("reveal " ^ path));
+    asked =
+      {
+        on_summons = (fun f -> c.summon <- f);
+        on_settings = (fun f -> c.ask_settings <- f);
+        on_quit = (fun f -> c.ask_quit <- f);
+        quit = (fun () -> note c "quit");
+      };
+  }
+
+type t = {
+  screen : Headless.t;
+  computer : computer;
+  clock : Eio_mock.Clock.Mono.t;
+}
+
+let run ?(hidden = false) computer f =
+  let clock = Eio_mock.Clock.Mono.make () in
+  Headless.run
+    (Launcher.make ~hidden ~mono_clock:clock (of_test computer))
+    (fun screen -> f { screen; computer; clock })
+
+let test name disk f =
+  Alcotest.test_case name `Quick (fun () ->
+      Eio_main.run @@ fun _env -> f (computer disk))
+
+(* Used by what most tests need: a palette shown on that disk. *)
+let shown name disk f = test name disk (fun computer -> run computer f)
+
+let shows t text =
+  let screen = Headless.screen t.screen in
+  if not (within text screen) then
+    Alcotest.failf "%S is not in:\n%s" text screen
+
+let hides t text =
+  let screen = Headless.screen t.screen in
+  if within text screen then Alcotest.failf "%S is in:\n%s" text screen
+
+(* The texts are on the screen in that order. *)
+let shows_in_order t texts =
+  let screen = Headless.screen t.screen in
+  let after text from =
+    let n = String.length text in
+    let rec find i =
+      if i + n > String.length screen then
+        Alcotest.failf "%S is not where it should be in:\n%s" text screen
+      else if String.equal (String.sub screen i n) text then i + n
+      else find (i + 1)
+    in
+    find from
+  in
+  ignore (List.fold_left (fun from text -> after text from) 0 texts : int)
+
+let type_ t = Headless.edit t.screen
+let key t = Headless.key t.screen
+let press t = Headless.press t.screen
+
+let summon t =
+  t.computer.summon ();
+  Headless.settle t.screen
+
+(* As pressing Escape, or elsewhere, does. *)
+let dismiss t = Headless.close t.screen ""
+
+let is_gone t =
+  Alcotest.(check string) "nothing is shown" "" (Headless.screen t.screen)
+
+let did what t expected =
+  Alcotest.(check (list string)) what expected (List.rev t.computer.done_);
+  t.computer.done_ <- []
+
+let change t f =
+  t.computer.put (f (R.untrack (fun () -> R.get t.computer.disk)));
+  Headless.settle t.screen
+
+let edit_app = program "/boot/system/apps/StyledEdit"
+let screen_settings = program "/boot/system/preferences/Screen"
+let letter = file (home "Letter to Ada")
+
+let finds =
+  shown "what is typed is found, whatever its case" [ edit_app; letter ]
+    (fun t ->
+      shows t {|query ""|};
+      hides t "StyledEdit";
+      hides t "No results";
+      type_ t "EDIT";
+      shows_in_order t [ "Programs"; "StyledEdit"; "/boot/system/apps" ];
+      hides t "Letter";
+      type_ t "ada";
+      shows_in_order t [ "Documents"; "Letter to Ada"; "~" ];
+      hides t "StyledEdit";
+      type_ t "zebra";
+      shows t "No results";
+      type_ t "  ";
+      hides t "No results")
+
+let game_once =
+  shown "a game is a game alone"
+    [ game "mars.gb" ~title:"Mars" ]
+    (fun t ->
+      type_ t "mars";
+      shows t "Games";
+      hides t "Documents")
+
+let every_kind =
+  [
+    file (home "Mars notes");
+    folder (home "Marsh");
+    place "Mars field" "Edinburgh";
+    page "Mars page" ~title:"All about Mars" "https://mars.org/";
+    game "rescue.gb" ~title:"Mars Rescue" ~console:"Game Boy";
+    program "/boot/home/config/apps/MarsTime";
+  ]
+
+let names_kinds =
+  shown "each kind has its group and says where it is" every_kind (fun t ->
+      type_ t "mars";
+      shows_in_order t
+        [
+          "Programs";
+          "MarsTime";
+          "/boot/home/config/apps";
+          "Games";
+          "Mars Rescue";
+          "Game Boy";
+          "Web pages";
+          "All about Mars";
+          "https://mars.org/";
+          "Places";
+          "Mars field";
+          "Edinburgh";
+          "Folders";
+          "Marsh";
+          "Documents";
+          "Mars notes";
+        ])
+
+let found_by_more =
+  shown "settings, pages and places are found by more than their names"
+    [
+      screen_settings;
+      page "p" ~title:"News" "https://www.haiku-os.org/";
+      page "q" ~title:"Seen" "https://www.haiku-os.org/"
+        ~type_:"application/x-vnd.sente-visited-page";
+      place "Home" "Baker Street";
+      game "pong" ~title:"Table tennis";
+    ]
+    (fun t ->
+      type_ t "display";
+      shows_in_order t [ "Programs"; "Screen" ];
+      type_ t "haiku";
+      shows_in_order t [ "Web pages"; "News" ];
+      (* One address is offered once, its bookmark first. *)
+      hides t "Seen";
+      type_ t "baker";
+      shows_in_order t [ "Places"; "Home"; "Baker Street" ];
+      type_ t "tennis";
+      shows t "Native game")
+
+let left_out =
+  shown "servers, hidden files and settings are not offered"
+    [
+      program ~background:true "/boot/system/apps/thing server";
+      program ~background:true "/boot/system/apps/thing tray";
+      file "/boot/system/data/deskbar/menu/Applications/thing tray";
+      program "/boot/system/servers/thing daemon";
+      program spotty;
+      file (home ".thing");
+      file (home ".cache/thing cached");
+      file (home "config/settings/thing kept");
+      file (home "thing mine");
+    ]
+    (fun t ->
+      type_ t "thing";
+      shows_in_order t [ "thing tray"; "thing mine" ];
+      List.iter (hides t)
+        [ "thing server"; "thing daemon"; ".thing"; "cached"; "thing kept" ];
+      type_ t "spotty";
+      shows t "No results")
+
+let numbered prefix n make =
+  List.init n (fun i -> make (Printf.sprintf "%s%d" prefix (i + 1)))
+
+let crowd =
+  numbered "ab program " 6 (fun name -> program ("/boot/system/apps/" ^ name))
+  @ numbered "ab file " 6 (fun name -> file (home name))
+  @ List.init 6 (fun i ->
+      game (Int.to_string i) ~title:(Printf.sprintf "ab game %d" (i + 1)))
+
+let crowded =
+  shown "no kind crowds out the rest, and nine are offered" crowd (fun t ->
+      type_ t "ab";
+      shows t "ab program 4";
+      hides t "ab program 5";
+      shows t "ab game 4";
+      hides t "ab game 5";
+      shows t "ab file 1";
+      hides t "ab file 2")
+
+let three = numbered "note " 3 (fun name -> file (home name))
+
+let opens_chosen =
+  shown "a result is chosen by arrows, number or mouse" three (fun t ->
+      type_ t "note";
+      key t Enter;
+      did "the first is chosen" t [ "open /boot/home/note 1" ];
+      is_gone t;
+      summon t;
+      type_ t "note";
+      key t Down;
+      key t Down;
+      key t Up;
+      key t Enter;
+      did "down, down and up" t [ "open /boot/home/note 2" ];
+      summon t;
+      type_ t "note";
+      key t (Command (Char '3'));
+      did "by its number" t [ "open /boot/home/note 3" ];
+      summon t;
+      type_ t "note";
+      press t "note 2";
+      did "by the mouse" t [ "open /boot/home/note 2" ];
+      is_gone t)
+
+let reveals =
+  shown "Alt+Enter shows it in Tracker" three (fun t ->
+      type_ t "note";
+      shows t "Show in Tracker";
+      key t (Command Enter);
+      did "shown" t [ "reveal /boot/home/note 1" ];
+      is_gone t;
+      summon t;
+      hides t "Recent")
+
+let nothing_to_open =
+  shown "Enter does nothing when nothing is found" three (fun t ->
+      type_ t "zebra";
+      key t Enter;
+      did "nothing" t [];
+      shows t "No results")
+
+let follows =
+  shown "a file that comes or goes is followed" [] (fun t ->
+      type_ t "ada";
+      shows t "No results";
+      change t (fun disk -> letter :: disk);
+      shows t "Letter to Ada";
+      change t (fun _disk -> []);
+      shows t "No results")
+
+let recent =
+  shown "what was opened is offered first next time, while it is there"
+    (edit_app :: three) (fun t ->
+      type_ t "note 2";
+      key t Enter;
+      summon t;
+      type_ t "edit";
+      key t Enter;
+      summon t;
+      shows t {|query ""|};
+      shows_in_order t [ "Recent"; "StyledEdit"; "note 2" ];
+      hides t "Programs";
+      key t Down;
+      t.computer.done_ <- [];
+      key t Enter;
+      did "opened again" t [ "open /boot/home/note 2" ];
+      summon t;
+      shows_in_order t [ "Recent"; "note 2"; "StyledEdit" ];
+      dismiss t;
+      change t (fun _disk -> [ edit_app ]);
+      summon t;
+      shows t "StyledEdit";
+      hides t "note 2")
+
+let not_opened =
+  shown "what did not open is not remembered" three (fun t ->
+      t.computer.starts <- false;
+      type_ t "note";
+      key t Enter;
+      is_gone t;
+      summon t;
+      hides t "Recent")
+
+let summoned =
+  test "it waits hidden for a summons, and each turns it" three (fun computer ->
+      run ~hidden:true computer @@ fun t ->
+      is_gone t;
+      summon t;
+      shows t {|query ""|};
+      type_ t "note";
+      summon t;
+      is_gone t;
+      summon t;
+      shows t {|query ""|};
+      type_ t "note";
+      dismiss t;
+      is_gone t;
+      summon t;
+      shows t {|query ""|};
+      hides t "note")
+
+let on_deskbar =
+  shown "its Deskbar item is kept, and taken away as it quits" [] (fun t ->
+      let clock_runs () =
+        Eio_mock.Clock.Mono.advance t.clock;
+        Headless.settle t.screen
+      in
+      did "not at once" t [];
+      clock_runs ();
+      did "as it starts" t [ "add to Deskbar" ];
+      change t (fun _disk -> [ edit_app ]);
+      did "not before programs are still" t [];
+      clock_runs ();
+      did "as programs change" t [ "add to Deskbar" ];
+      t.computer.ask_quit ();
+      did "as it quits" t [ "remove from Deskbar"; "quit" ])
+
+(* The settings. *)
+
+let open_settings t =
+  t.computer.ask_settings ();
+  Headless.settle t.screen
+
+let close_settings t = Headless.shortcut t.screen "Escape"
+
+(* Each kind of thing, and what of [every_kind] goes when it is turned off. *)
+let kinds =
+  [
+    ("Programs", "MarsTime");
+    ("Games", "Mars Rescue");
+    ("Web pages", "All about Mars");
+    ("Places", "Mars field");
+    ("Folders", "Marsh");
+    ("Documents", "Mars notes");
+  ]
+
+let maps = program "/boot/system/apps/Maps"
+
+let searches =
+  shown "what is not searched for is not found" (maps :: every_kind) (fun t ->
+      (* A kind's name heads its group in the palette too, so it goes first. *)
+      let turn t kind =
+        dismiss t;
+        open_settings t;
+        press t kind;
+        close_settings t;
+        is_gone t;
+        summon t;
+        type_ t "mars"
+      in
+      type_ t "mars";
+      List.iter
+        (fun (kind, name) ->
+          let others =
+            List.filter (fun (k, _) -> not (String.equal k kind)) kinds
+          in
+          turn t kind;
+          hides t name;
+          List.iter (fun (_, name) -> shows t name) others;
+          turn t kind;
+          shows t name)
+        kinds)
+
+let without_maps =
+  shown "places are asked about where Maps is, as Boffin is" [] (fun t ->
+      open_settings t;
+      shows t {|window "Spotty settings"|};
+      shows t {|checkbox "Documents"|};
+      hides t {|checkbox "Places"|};
+      hides t "Boffin")
+
+let excludes =
+  shown "a folder excluded hides what is in it"
+    [
+      file (home "work/plan");
+      file (home "workshop/plan B");
+      folder (home "work");
+    ]
+    (fun t ->
+      type_ t "plan";
+      shows t "~/work ";
+      open_settings t;
+      shows t {|button "Remove" disabled|};
+      let add folders =
+        press t "Add…";
+        shows t {|panel "Exclude a folder" of "Spotty settings"|};
+        Headless.choose_files t.screen folders
+      in
+      add [];
+      shows t "~/work ";
+      add [ home "work" ];
+      add [ home "work" ];
+      Alcotest.(check int)
+        "listed once" 1
+        (List.length
+           (List.filter (within "- ~/work")
+              (String.split_on_char '\n' (Headless.screen t.screen))));
+      shows_in_order t [ "Excluded folders:"; "- ~/work" ];
+      hides t "~/work ";
+      shows t "plan B";
+      Headless.select t.screen "~/work";
+      press t "Remove";
+      hides t "- ~/work";
+      shows t "~/work ";
+      (* Nor is it offered as opened lately. *)
+      close_settings t;
+      type_ t "plan";
+      key t Enter;
+      summon t;
+      shows t "Recent";
+      open_settings t;
+      add [ home "work" ];
+      hides t "Recent")
+
+let forgets =
+  shown "it forgets what was opened when told not to show it" three (fun t ->
+      type_ t "note";
+      key t Enter;
+      open_settings t;
+      press t "Show recently opened items";
+      close_settings t;
+      summon t;
+      hides t "Recent";
+      type_ t "note";
+      key t Enter;
+      summon t;
+      (* With nothing recent to show, the last query stays. *)
+      shows t {|query "note"|};
+      type_ t "";
+      hides t "note";
+      open_settings t;
+      press t "Show recently opened items";
+      close_settings t;
+      hides t "note")
+
+let settings_kept =
+  test "the settings and what was opened are kept between runs"
+    (maps :: every_kind) (fun computer ->
+      run computer (fun t ->
+          type_ t "marsh";
+          key t Enter;
+          open_settings t;
+          press t "Games";
+          press t "Add…";
+          Headless.choose_files t.screen [ home "work" ]);
+      run computer (fun t ->
+          shows_in_order t [ "Recent"; "Marsh" ];
+          type_ t "mars";
+          hides t "Mars Rescue";
+          shows t "MarsTime";
+          open_settings t;
+          shows t {|checkbox "Games" off|};
+          shows t {|checkbox "Programs" on|};
+          shows t {|checkbox "Show recently opened items" on|};
+          shows t "~/work";
+          press t "Show recently opened items");
+      run computer (fun t ->
+          hides t "Recent";
+          open_settings t;
+          shows t {|checkbox "Show recently opened items" off|}))
+
+let settings_fail =
+  shown "settings that cannot be kept still hold" every_kind (fun t ->
+      t.computer.keeps <- false;
+      open_settings t;
+      press t "Games";
+      type_ t "mars";
+      hides t "Mars Rescue";
+      shows t "MarsTime")
+
+(* Boffin, whose service the test is. *)
+
+let sent t name =
+  List.filter (fun sent -> String.equal sent.name name) t.computer.sent
+
+let last t name =
+  match sent t name with
+  | sent :: _ -> sent
+  | [] -> Alcotest.failf "Boffin was not sent %s" name
+
+let id_of sent =
+  match Message.find "id" sent.fields with
+  | String id :: _ -> id
+  | _ -> Alcotest.failf "%s has no id" sent.name
+
+(* What each message to Boffin holds: who says it, and what. *)
+let said sent =
+  List.filter_map
+    (fun (value : Message.value) ->
+      match value with
+      | Message fields -> (
+          match (Message.find "role" fields, Message.find "text" fields) with
+          | [ String role ], [ String text ] -> Some (role, text)
+          | _ -> None)
+      | _ -> None)
+    (Message.find "message" sent.fields)
+
+(* The service answers what was last sent as [about]. *)
+let answers t ~about name fields =
+  let id = id_of (last t about) in
+  Headless.receive t.screen ~from:service ~name (("id", String id) :: fields)
+
+let is_ready t ready = answers t ~about:"BKrq" "BKrd" [ ("ready", Bool ready) ]
+let writes t text = answers t ~about:"BKas" "BKtx" [ ("text", String text) ]
+
+let with_boffin name f =
+  test name [ letter ] (fun computer ->
+      computer.boffin <- true;
+      run computer f)
+
+let question = "Who was Ada?"
+
+let asks t =
+  is_ready t true;
+  type_ t question;
+  press t "Ask Boffin"
+
+let pairs = Alcotest.(list (pair string string))
+
+let boffin_offered =
+  with_boffin "Boffin is offered last, once it is ready" (fun t ->
+      type_ t "ada";
+      hides t "Ask Boffin";
+      is_ready t true;
+      shows_in_order t
+        [ "Letter to Ada"; "Boffin"; "Ask Boffin"; "\u{201c}ada\u{201d}" ];
+      type_ t question;
+      hides t "No results";
+      shows t "Ask Boffin";
+      type_ t "";
+      hides t "Ask Boffin")
+
+let boffin_silent =
+  with_boffin "a service that does not answer is asked again later" (fun t ->
+      dismiss t;
+      Eio_mock.Clock.Mono.set_time t.clock (Mtime.of_uint64_ns 60_000_000_000L);
+      Headless.settle t.screen;
+      summon t;
+      asks t;
+      ignore (last t "BKas" : sent))
+
+let boffin_missing =
+  with_boffin "Boffin is not offered unready, or once it is gone" (fun t ->
+      is_ready t false;
+      type_ t "ada";
+      hides t "Ask Boffin";
+      summon t;
+      summon t;
+      is_ready t true;
+      type_ t "ada";
+      shows t "Ask Boffin";
+      dismiss t;
+      t.computer.boffin <- false;
+      summon t;
+      type_ t "ada";
+      shows t "Letter to Ada";
+      hides t "Ask Boffin";
+      (* Installed again, but not to be reached. *)
+      t.computer.boffin <- true;
+      t.computer.answers <- false;
+      summon t;
+      summon t;
+      type_ t "ada";
+      hides t "Ask Boffin")
+
+let boffin_answers =
+  with_boffin "the answer is shown as it is written, then carried on" (fun t ->
+      asks t;
+      shows t "Thinking\u{2026}";
+      let asked = last t "BKas" in
+      Alcotest.(check string) "asked of the service" service asked.program;
+      (match said asked with
+      | [ ("system", _); asked ] ->
+          Alcotest.(check (pair string string)) "asked" ("user", question) asked
+      | said -> Alcotest.(check pairs) "instructed, then asked" [] said);
+      writes t "Ada wrote ";
+      shows t "Ada wrote";
+      hides t "Thinking";
+      writes t "programs.";
+      shows t "Ada wrote programs.";
+      shows t "Answered by Boffin, on this computer";
+      answers t ~about:"BKas" "BKdn" [];
+      shows t "Ada wrote programs.";
+      key t Enter;
+      is_gone t;
+      let on = last t "BKcn" in
+      Alcotest.(check string)
+        "in Boffin's window" "application/x-vnd.sente-boffin" on.program;
+      Alcotest.(check pairs)
+        "with the question and the answer"
+        [ ("user", question); ("assistant", "Ada wrote programs.") ]
+        (said on);
+      did "brought to the front" t [ "activate application/x-vnd.sente-boffin" ];
+      summon t;
+      hides t "Ada wrote")
+
+let boffin_fails =
+  with_boffin "why there is no answer is said" (fun t ->
+      asks t;
+      answers t ~about:"BKas" "BKfl"
+        [ ("why", String "the model is too large.") ];
+      shows t "The model is too large.";
+      hides t "Thinking";
+      type_ t "ada";
+      shows t "Letter to Ada";
+      t.computer.answers <- false;
+      press t "Ask Boffin";
+      shows t "it has quit";
+      t.computer.answers <- true;
+      type_ t question;
+      press t "Ask Boffin";
+      writes t "She did.";
+      shows t "She did.")
+
+let boffin_stopped =
+  with_boffin "typing on, or leaving, stops the answer" (fun t ->
+      asks t;
+      writes t "Ada wrote";
+      let first = last t "BKas" in
+      type_ t "ada";
+      hides t "Ada wrote";
+      shows t "Letter to Ada";
+      Alcotest.(check string)
+        "the one asked is stopped" (id_of first)
+        (id_of (last t "BKst"));
+      writes t " much";
+      hides t "much";
+      press t "Ask Boffin";
+      writes t "Again";
+      shows t "Again";
+      dismiss t;
+      Alcotest.(check string)
+        "and the next"
+        (id_of (last t "BKas"))
+        (id_of (last t "BKst"));
+      summon t;
+      hides t "Again")
+
+let boffin_among_many =
+  test "Boffin has the last of the nine keys" crowd (fun computer ->
+      computer.boffin <- true;
+      run computer @@ fun t ->
+      is_ready t true;
+      type_ t "ab";
+      shows_in_order t [ "ab game 4"; "Ask Boffin"; "Alt+9" ];
+      key t (Command (Char '9'));
+      shows t "Thinking\u{2026}")
+
+let boffin_declined =
+  test "Boffin is not offered, nor asked, when told not to" [ letter ]
+    (fun computer ->
+      computer.boffin <- true;
+      let told_nothing_more t f =
+        let before = List.length computer.sent in
+        f ();
+        summon t;
+        summon t;
+        Alcotest.(check int)
+          "nothing is sent" before
+          (List.length computer.sent)
+      in
+      run computer (fun t ->
+          is_ready t true;
+          type_ t "ada";
+          told_nothing_more t (fun () ->
+              open_settings t;
+              press t "Offer to ask Boffin";
+              close_settings t;
+              hides t "Ask Boffin"));
+      run computer (fun t ->
+          told_nothing_more t ignore;
+          open_settings t;
+          shows t {|checkbox "Offer to ask Boffin" off|};
+          shows t {|checkbox "Show recently opened items" on|}))
+
+let () =
+  Alcotest.run "screens"
+    [
+      ( "finding",
+        [
+          finds;
+          game_once;
+          names_kinds;
+          found_by_more;
+          left_out;
+          crowded;
+          follows;
+        ] );
+      ("opening", [ opens_chosen; reveals; nothing_to_open; recent; not_opened ]);
+      ("running", [ summoned; on_deskbar ]);
+      ( "settings",
+        [
+          searches;
+          without_maps;
+          excludes;
+          forgets;
+          settings_kept;
+          settings_fail;
+        ] );
+      ( "boffin",
+        [
+          boffin_offered;
+          boffin_missing;
+          boffin_silent;
+          boffin_answers;
+          boffin_fails;
+          boffin_stopped;
+          boffin_among_many;
+          boffin_declined;
+        ] );
+    ]

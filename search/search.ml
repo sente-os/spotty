@@ -1,6 +1,10 @@
-type closeness = Name_start | Word_start | Inside
+type closeness = Name_start | Word_start | Inside | Keyword
 
-let rank = function Name_start -> 0 | Word_start -> 1 | Inside -> 2
+let rank = function
+  | Name_start -> 0
+  | Word_start -> 1
+  | Inside -> 2
+  | Keyword -> 3
 
 let is_lower c =
   Char.equal (Char.lowercase_ascii c) c
@@ -31,13 +35,27 @@ let closeness ~query name =
   in
   nearest 0 None
 
-let find ?(limit = 9) ~query ~name items =
+(* A word an item is known by begins with the query, or one of its words
+   does. *)
+let known_by ~query words =
+  List.exists
+    (fun word ->
+      match closeness ~query word with
+      | Some (Name_start | Word_start) -> true
+      | Some (Inside | Keyword) | None -> false)
+    words
+
+let find ?(limit = 9) ?(words = fun _ -> []) ~query ~name items =
   let query = String.lowercase_ascii (String.trim query) in
   if String.equal query "" then []
   else
     List.filter_map
       (fun item ->
-        Option.map (fun c -> (rank c, item)) (closeness ~query (name item)))
+        match closeness ~query (name item) with
+        | Some c -> Some (rank c, item)
+        | None ->
+            if known_by ~query (words item) then Some (rank Keyword, item)
+            else None)
       items
     |> List.stable_sort (fun (a, x) (b, y) ->
         match Int.compare a b with
@@ -45,3 +63,42 @@ let find ?(limit = 9) ~query ~name items =
         | n -> n)
     |> List.filteri (fun i _ -> i < limit)
     |> List.map snd
+
+let address_words address =
+  let rest =
+    match String.split_on_char '/' address with
+    | _scheme :: "" :: rest -> String.concat "/" rest
+    | _ -> address
+  in
+  let site =
+    match String.split_on_char '/' rest with site :: _ -> site | [] -> rest
+  in
+  let www = "www." in
+  let site =
+    if String.starts_with ~prefix:www site then
+      let cut = String.length www in
+      String.sub site cut (String.length site - cut)
+    else site
+  in
+  let is_part = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '\128' .. '\255' -> true
+    | _ -> false
+  in
+  site
+  :: List.filter
+       (fun word -> not (String.equal word ""))
+       (String.split_on_char ' '
+          (String.map (fun c -> if is_part c then c else ' ') rest))
+
+module Keys = Set.Make (String)
+
+let once ~key items =
+  let _, kept =
+    List.fold_left
+      (fun (seen, kept) item ->
+        let key = key item in
+        if Keys.mem key seen then (seen, kept)
+        else (Keys.add key seen, item :: kept))
+      (Keys.empty, []) items
+  in
+  List.rev kept

@@ -1,0 +1,56 @@
+module R = Guitype.Reactive
+module Palette = Guitype.Palette
+module Search_panel = Guitype.Search_panel
+module Headless = Guitype.Headless
+
+let holds text part =
+  let n = String.length part in
+  let rec from i =
+    i + n <= String.length text
+    && (String.equal (String.sub text i n) part || from (i + 1))
+  in
+  from 0
+
+let it_takes_the_items'_place () =
+  let answer, set_answer = R.create_signal None in
+  let went_on = ref false in
+  let icon = Guitype.Icon.Type "text/plain" in
+  let view = Answer.view ~icon ~answer ~on_answer:(fun () -> went_on := true) in
+  let item = Search_panel.item ~picture:(Icon icon) ~name:"Ask Boffin" () in
+  let app () =
+    <Palette shown=true on_dismiss=ignore>
+      <Search_panel
+        picture=(Search_panel.Icon icon)
+        query="day"
+        on_query=ignore
+        content=(if Option.is_some (R.get answer) then Search_panel.Body view
+                 else Items [ item ])
+        same=(fun () () -> true)
+        numbered=true
+        on_open=ignore
+      />
+    </Palette>
+  in
+  Eio_main.run @@ fun _env ->
+  Headless.run app (fun t ->
+      let shows expected text =
+        Alcotest.(check bool) text expected (holds (Headless.screen t) text)
+      in
+      shows true "Ask Boffin";
+      R.set set_answer (Some { Answer.text = "Tues"; muted = false });
+      R.set set_answer (Some { Answer.text = "Tuesday."; muted = false });
+      Headless.settle t;
+      shows true "Tuesday.";
+      shows false "Ask Boffin";
+      Headless.key t Enter;
+      Alcotest.(check bool) "Enter goes on" true !went_on)
+
+let () =
+  Alcotest.run "answer"
+    [
+      ( "view",
+        [
+          Alcotest.test_case "it takes the items' place" `Quick
+            it_takes_the_items'_place;
+        ] );
+    ]

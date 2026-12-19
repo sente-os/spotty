@@ -1,5 +1,29 @@
 # Changes
 
+## 0.3.0 (2026-12-19)
+
+Spotty finds bookmarks, pages visited and the favorites of Maps.
+
+### New
+
+- Bookmarks, and the web pages a browser keeps as files, are found by their
+  titles and addresses.
+- The favorites of Maps are found by their names and where they are, and open
+  there.
+- Its palette is smaller and has rounded corners: its text and icons are the
+  size of those in Maps.
+- The field to type in is taller than what it finds.
+
+### Fixed
+
+- Its icon stays in Deskbar's tray when Spotty is updated while it runs.
+- Haiku's preferences are found as settings: "settings" finds them, and each
+  is found by the words a person reaches for, as "display" finds Screen and
+  "wallpaper" Backgrounds.
+- A game is no longer found a second time, as a document.
+- Boffin is asked again later if its service does not answer, not only once
+  Spotty is started again.
+
 ## 0.2.0 (2026-12-16)
 
 It asks Boffin what you type, and wears a better icon.

@@ -1,0 +1,5 @@
+(library
+ (name spotty_screens)
+ (libraries guitype guitype.haiku answer boffin recent search eio logs mtime)
+ (preprocess
+  (pps ppx_guitype)))

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Spotty is in OCaml: a program for Haiku and air/OS on guitype.
+Spotty is in OCaml: a program for Haiku on guitype.
 
 ## Commands
 
@@ -17,8 +17,11 @@ They run on any system.
 ```
 search/   what it offers for a query
 recent/   what was opened lately
-results/  what the palette shows
-bin/      the program
+answer/   Boffin's answer, as the palette shows it
+boffin/   what Spotty and Boffin's service say to each other
+screens/  the palette and its settings, launcher.mlx, and the computer they are
+          on, computer.ml; test/test_screens.mlx uses them with no display
+bin/      the program: the palette, on this computer
 test/     tests
 package/  its package's build, icons and file types, and, in C++, the key that
           summons it and its Deskbar item; sente-os/packages builds it, on Linux
