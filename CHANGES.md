@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.2 (2026-12-21)
+
+About names the version that is installed.
+
+### Fixed
+
+- About shows the version that is installed: it showed the one before.
+
 ## 0.3.1 (2026-12-21)
 
 An answer is laid out as the rest of the palette is.
