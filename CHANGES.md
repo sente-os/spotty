@@ -1,5 +1,18 @@
 # Changes
 
+## 0.3.1 (2026-12-21)
+
+An answer is laid out as the rest of the palette is.
+
+### Fixed
+
+- An answer's text has the margins of what is found, and is in the middle of
+  its line.
+- Spotty's item stays in Deskbar when an update replaces it.
+- Text stands in the middle of its buttons and fields, whatever its font.
+- Spotty says so and stops when the system names no folder for its settings,
+  and no longer goes on without one.
+
 ## 0.3.0 (2026-12-19)
 
 Spotty finds bookmarks, pages visited and the favorites of Maps.
