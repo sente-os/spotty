@@ -9,9 +9,16 @@ module Computer = Spotty_screens.Computer
 (* Deskbar starts the program by a link in its menu, which has no icon. *)
 let program = Unix.realpath Sys.executable_name
 
+let system_folder which =
+  match Files.folder which with
+  | Ok path -> path
+  | Error e ->
+      prerr_endline (Files.error_to_string e);
+      exit 1
+
 let files : Computer.files =
   {
-    home = Files.folder Home;
+    home = system_folder Home;
     find = Haiku.Query.live;
     attribute = Haiku.Attribute.read;
     type_of = Haiku.File_type.of_file;
@@ -27,7 +34,7 @@ let files : Computer.files =
 let settings : Computer.settings =
   let file =
     Filename.concat
-      (Filename.concat (Files.folder Settings) "Spotty")
+      (Filename.concat (system_folder Settings) "Spotty")
       "settings"
   in
   {

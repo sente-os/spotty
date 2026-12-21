@@ -8,8 +8,14 @@ type t = { text : string; muted : bool }
 (* A little larger than the plain font, as it is read whole rather than glanced
    at as a name is. *)
 let size em = Float.round (em *. 1.15)
-let line em = Float.ceil (size em *. 1.36)
-let above em = Float.round (em *. 0.75)
+
+let line em =
+  let ({ ascent; descent; _ } : Drawing.font_height) =
+    Drawing.font_height ~size:(size em) ()
+  in
+  Float.ceil (ascent +. descent)
+
+let above em = Panel.picture_left em
 
 (* The text in lines no wider than [width]: each of its paragraphs on lines
    of their own, broken between words. *)
@@ -36,16 +42,18 @@ let wrap ~size ~width text =
   List.concat_map paragraph (String.split_on_char '\n' (String.trim text))
 
 let lines ~em ~width text =
-  let room = width -. Panel.text_left em -. Panel.picture_left em in
+  let room = width -. Panel.text_left em -. Panel.text_right em in
   wrap ~size:(size em) ~width:(Float.max (em *. 4.) room) text
 
 let height ({ em; width; _ } : Drawing.size) text =
   let lines = Float.of_int (List.length (lines ~em ~width text)) in
-  Float.max (Panel.picture_size em) (line em *. lines) +. (2. *. above em)
+  let picture = Panel.picture_size em in
+  let text = ((picture -. line em) /. 2.) +. (line em *. lines) in
+  Float.max picture text +. (2. *. above em)
 
 let draw ~icon { text; muted } ({ em; width; _ } : Drawing.size) =
   let color : Drawing.color =
-    if muted then Mixed (Document_text, Panel, 0.39) else Document_text
+    if muted then Drawing.muted ~on:Document Document_text else Document_text
   in
   let left = Panel.picture_left em and top = above em in
   let picture = Panel.picture_size em in
@@ -56,7 +64,7 @@ let draw ~icon { text; muted } ({ em; width; _ } : Drawing.size) =
          Drawing.text color ~size:(size em)
            {
              x = Panel.text_left em;
-             y = top +. (line em *. (Float.of_int i +. 0.71));
+             y = top +. (picture /. 2.) +. (line em *. Float.of_int i);
            }
            text)
        (lines ~em ~width text)
