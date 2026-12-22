@@ -3,9 +3,8 @@ NAME=spotty VERSION=0.3.2 REVISION=1
 SUMMARY="A desktop search and launcher"
 DESCRIPTION="Find and open apps, games, files and bookmarks from anywhere on the \
 desktop. Press Alt+Space and start typing."
-CATEGORIES="systemandutilities"
 LICENSE="MIT" COPYRIGHT="2026 Sente"
-HOMEPAGE="https://getsente.io"
+HOMEPAGE="https://github.com/sente-os/spotty https://getsente.io"
 . "$(dirname "$0")/../lib.sh"
 
 # Run from sente-os/packages, which has lib.sh: this folder is its
