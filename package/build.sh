@@ -1,5 +1,5 @@
 #!/bin/bash
-NAME=spotty VERSION=0.3.2 REVISION=1
+NAME=spotty VERSION=0.3.3 REVISION=1
 SUMMARY="A desktop search and launcher"
 DESCRIPTION="Find and open apps, games, files and bookmarks from anywhere on the \
 desktop. Press Alt+Space and start typing."
