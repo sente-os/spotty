@@ -33,14 +33,3 @@ package/  its package's build, icons and file types, and, in C++, the key that
   scans a folder.
 - Spotty runs from login, its palette hidden until summoned, so a summons only
   shows a window already made.
-- The program follows Haiku's Human Interface Guidelines, through guitype's
-  components.
-
-## Releasing
-
-A release is made by hand, *Release Spotty* in its Actions, at the version
-`package/build.sh` names: semantic, `0.2.0`, and new, the About's too.
-`CHANGES.md` has an entry for it, which is its notes: a sentence saying what
-the release is, then `### New`, `### Fixed` or `### Upgrading`. A change a
-user meets adds its line there in the same commit, under `## Unreleased`
-until the version is set.
