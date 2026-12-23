@@ -1,17 +1,24 @@
 # Changes
 
+## 0.3.4 (2026-12-23)
+
+Spotty quits cleanly though it was never opened.
+
+### Fixed
+
+- Spotty can be quit before its palette was first opened. It could hang.
+
 ## 0.3.3 (2026-12-22)
 
-Its package links to its source.
+Its link in HaikuDepot opens its source on GitHub.
 
 ### Changed
 
-- The package names its repository on GitHub as its homepage first, which
-  HaikuDepot links to, and getsente.io second.
+- Spotty's link in HaikuDepot opens its page on GitHub, where its source is.
 
 ## 0.3.2 (2026-12-21)
 
-About names the version that is installed.
+About shows the version you have installed.
 
 ### Fixed
 

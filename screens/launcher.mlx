@@ -10,7 +10,9 @@
    palette dismissed between them, so a summons only shows a window
    already made. *)
 
+module Finder = Search
 open Guitype
+module Search = Finder
 module Haiku = Guitype_haiku
 module R = Reactive
 
