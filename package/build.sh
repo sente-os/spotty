@@ -1,8 +1,10 @@
 #!/bin/bash
 NAME=spotty VERSION=0.3.4 REVISION=1
 SUMMARY="A desktop search and launcher"
-DESCRIPTION="Find and open apps, games, files and bookmarks from anywhere on the \
-desktop. Press Alt+Space and start typing."
+DESCRIPTION="Spotty puts everything on your computer one shortcut away. Press \
+Alt+Space to open an app, a document or a game, a favourite place in Maps, or \
+a page from your Flit bookmarks and history. You can even ask Boffin a \
+question and read the answer on the spot."
 LICENSE="MIT" COPYRIGHT="2026 Sente"
 HOMEPAGE="https://github.com/sente-os/spotty https://getsente.io"
 . "$(dirname "$0")/../lib.sh"

@@ -1,8 +1,13 @@
 # Changes
 
-## 0.3.4 (2026-12-23)
+## 0.3.4 (2026-12-24)
 
 Spotty quits cleanly though it was never opened.
+
+### Changed
+
+- Its description in Bento and HaikuDepot is the one on its page at
+  getsente.io.
 
 ### Fixed
 
@@ -39,13 +44,13 @@ An answer is laid out as the rest of the palette is.
 
 ## 0.3.0 (2026-12-19)
 
-Spotty finds bookmarks, pages visited and the favorites of Maps.
+Spotty finds bookmarks, pages visited and the favourites of Maps.
 
 ### New
 
 - Bookmarks, and the web pages a browser keeps as files, are found by their
   titles and addresses.
-- The favorites of Maps are found by their names and where they are, and open
+- The favourites of Maps are found by their names and where they are, and open
   there.
 - Its palette is smaller and has rounded corners: its text and icons are the
   size of those in Maps.

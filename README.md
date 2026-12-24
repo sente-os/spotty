@@ -2,10 +2,12 @@
 
 **A desktop search and launcher for [Haiku](https://www.haiku-os.org).**
 
-Spotty finds your things, wherever you left them. Press Alt+Space, type a few
-letters, and there are your apps, games, files, bookmarks and favourite places.
-Press Enter to open one. With Boffin installed, you can ask it a question from
-the same box.
+Spotty puts everything on your computer one shortcut away. Press Alt+Space to
+open an app, a document or a game, a favourite place in
+[Maps](https://github.com/sente-os/maps), or a page from your
+[Flit](https://github.com/sente-os/flit) bookmarks and history. You can even ask
+[Boffin](https://github.com/sente-os/boffin) a question and read the answer on
+the spot.
 
 [![ci](https://img.shields.io/github/actions/workflow/status/sente-os/spotty/ci.yml?branch=main&label=ci)](https://github.com/sente-os/spotty/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/sente-os/spotty?label=release)](https://github.com/sente-os/spotty/releases)
