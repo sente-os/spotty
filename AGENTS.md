@@ -22,7 +22,9 @@ boffin/   what Spotty and Boffin's service say to each other
 screens/  the palette and its settings, launcher.mlx, and the computer they are
           on, computer.ml; test/test_screens.mlx uses them with no display
 bin/      the program: the palette, on this computer
-test/     tests
+test/     tests; installed/ is Spotty's as its package installs it, driven by
+          `hey`: sente-os/packages runs it in a new Haiku and air/OS
+          before a release, `make test` only builds it
 package/  its package's build, icons and file types, and, in C++, the key that
           summons it and its Deskbar item; sente-os/packages builds it, on Linux
 ```
